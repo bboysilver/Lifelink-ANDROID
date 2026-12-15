@@ -39,6 +39,45 @@ class MonitoringStoreTest {
     }
 
     @Test
+    fun aSecondContactTestDoesNotDisableAnAlreadyVerifiedLine() {
+        val store = MonitoringStore(context)
+        store.markTestSmsPending(1, "test:1:1")
+        store.recordTestSmsResult("test:1:1", TestSmsVerificationState.SUCCESS, "sent")
+        store.markTestSmsPending(2, "test:2:2")
+        store.recordTestSmsResult("test:2:2", TestSmsVerificationState.FAILED, "failed")
+        assertEquals(TestSmsVerificationState.FAILED, store.testSmsVerification.state)
+        assertEquals(setOf(1), MonitoringStore(context).testSmsVerification.verifiedContactIds)
+        assertEquals(TestSmsVerificationState.SUCCESS, store.testSmsVerification.readinessState)
+        store.forgetTestContact(2)
+        assertEquals(setOf(1), store.testSmsVerification.verifiedContactIds)
+        store.forgetTestContact(1)
+        assertEquals(TestSmsVerificationState.NOT_SENT, store.testSmsVerification.readinessState)
+        store.markTestSmsPending(3, "test:3:3")
+        store.recordTestSmsResult("test:3:3", TestSmsVerificationState.SUCCESS, "sent")
+        store.invalidateTestSmsVerification()
+        assertTrue(store.testSmsVerification.verifiedContactIds.isEmpty())
+    }
+
+    @Test
+    fun directOnlyDailyCheckInCannotBeDismissedByUnlockOrAppInteraction() {
+        val store = MonitoringStore(context)
+        val due = store.configureDailyCheckIn(18, 1_700_000_000_000L)
+        store.beginStart(due - 60_000L, elapsedRealtimeMs = 1_000L)
+        assertFalse(store.dailyDirectOnly)
+        store.dailyDirectOnly = true
+        val restored = MonitoringStore(context)
+        assertTrue(restored.dailyDirectOnly)
+        restored.markDailyCheckInPrompted(due, due, 61_000L)
+        val deadline = restored.deadlineMs
+        assertTrue(restored.recordActivity(due + 1000, "unlock", due + 1000, 62_000L))
+        assertTrue(restored.recordActivity(due + 2000, "app input", due + 2000, 63_000L))
+        assertTrue(restored.deadlineMs > deadline)
+        assertEquals(due, restored.dailyNextDueAtMs)
+        assertEquals(due, restored.confirmDailyCheckIn(due + 3000, elapsedRealtimeMs = 64_000L))
+        assertTrue(restored.dailyNextDueAtMs > due)
+    }
+
+    @Test
     fun activityAfterDailyDueConfirmsCheckInWithoutTouchingSos() {
         val store = MonitoringStore(context)
         val due = store.configureDailyCheckIn(18, 1_700_000_000_000L)

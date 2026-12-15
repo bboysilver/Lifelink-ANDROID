@@ -148,6 +148,38 @@ class SmsStatusReceiverTest {
     }
 
     @Suppress("DEPRECATION")
+    @Test
+    @org.robolectric.annotation.Config(sdk = [28])
+    fun carrierFailureAndMissingReportsAreNotDeliveryEvidence() = runBlocking {
+        val id = "test:100:1"
+        val attempt = store.beginAttempt(id, 1, SmsRetryPolicy.ONE_SHOT)!!
+        store.recordCallback(SmsCallbackStage.SENT, id, attempt, 0, 1, Activity.RESULT_OK)
+        val pdu = "000201088100000000622151214365006221512153650040"
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        assertEquals(64, android.telephony.SmsMessage.createFromPdu(pdu, "3gpp").status)
+        val intent = Intent(context, SmsStatusReceiver::class.java).apply {
+            action = SmsStatusReceiver.ACTION_SMS_DELIVERED
+            putExtra(SmsStatusReceiver.EXTRA_EVENT_ID, id)
+            putExtra(SmsStatusReceiver.EXTRA_ATTEMPT, attempt)
+            putExtra(SmsStatusReceiver.EXTRA_PART_INDEX, 0)
+            putExtra(SmsStatusReceiver.EXTRA_TOTAL_PARTS, 1)
+            putExtra("format", "3gpp")
+            putExtra("pdu", pdu)
+        }
+        assertEquals(SmsStatusReceiver.RESULT_UNCONFIRMED, SmsStatusReceiver.deliveryResult(Intent(), Activity.RESULT_OK))
+        fun report(status: Byte) = Intent(intent).putExtra("pdu", pdu.copyOf().apply { this[lastIndex] = status })
+        assertEquals(Activity.RESULT_OK, SmsStatusReceiver.deliveryResult(report(0), Activity.RESULT_OK))
+        assertEquals(SmsStatusReceiver.RESULT_UNCONFIRMED, SmsStatusReceiver.deliveryResult(report(32), Activity.RESULT_OK))
+        assertEquals(SmsStatusReceiver.RESULT_DELIVERY_FAILED, SmsStatusReceiver.deliveryResult(intent, Activity.RESULT_OK))
+        context.sendOrderedBroadcast(intent, null, NO_OP_RECEIVER, null, Activity.RESULT_OK, null, null)
+        org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
+        withTimeout(3_000L) {
+            while (store.status(id).state == SmsDispatchState.SENT &&
+                store.status(id).lastResultCode == Activity.RESULT_OK) delay(10)
+        }
+        assertEquals(SmsDispatchState.SENT, store.status(id).state)
+    }
+
     private fun sendSentCallback(
         attempt: Int,
         partIndex: Int,

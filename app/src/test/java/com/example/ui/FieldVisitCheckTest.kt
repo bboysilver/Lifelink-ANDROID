@@ -83,6 +83,8 @@ class FieldVisitCheckTest {
 
     @Test fun smsStatesAreSeparateAndNeverAcknowledgePersonSafety() {
         assertEquals(SmsObservationState.SENT, smsObservation(false, "SENT", now).stateAt(now))
+        assertEquals(SmsObservationState.DELIVERY_FAILED, smsObservation(false, "SENT", now,
+            com.example.monitoring.SmsStatusReceiver.RESULT_DELIVERY_FAILED).stateAt(now))
         assertEquals(SmsObservationState.DELIVERED, smsObservation(false, "DELIVERED", now).stateAt(now))
         assertEquals(SmsObservationState.FAILED_FINAL, smsObservation(false, "FAILED_FINAL", now).stateAt(now))
         assertEquals(SmsObservationState.FAILED_RETRYABLE, smsObservation(false, "FAILED_RETRYABLE", now).stateAt(now))

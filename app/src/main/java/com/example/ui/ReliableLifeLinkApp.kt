@@ -51,6 +51,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import com.example.monitoring.TestReceipt
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -170,6 +172,7 @@ fun LifeLinkApp(viewModel: LifeLinkViewModel) {
             onRefreshDevice = viewModel::refreshSmsSetup,
             onSelectSmsLine = viewModel::selectSmsLine,
             onAddContact = viewModel::addContact,
+            onDeleteContact = viewModel::deleteContact,
             onRequestSms = { smsPermissionLauncher.launch(Manifest.permission.SEND_SMS) },
             onRequestPhone = {
                 phonePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
@@ -195,10 +198,13 @@ fun LifeLinkApp(viewModel: LifeLinkViewModel) {
             onCancel = viewModel::cancelSosCountdown
         )
         dailyCheckInDue -> DailyCheckInDialog(
+            deadlineMs = viewModel.dailyDeadline.collectAsState().value,
+            directOnly = viewModel.dailyDirectOnly.collectAsState().value,
             onSafe = viewModel::reportDailySafe,
             onHelp = viewModel::requestDailyHelp
         )
         alertState == 1 && isMonitoring -> PreAlertDialog(
+            deadlineMs = viewModel.diagnostics.collectAsState().value.snapshot.deadlineMs,
             onDismiss = { viewModel.reportSurvival("사전 알림에서 무사 확인") }
         )
     }
@@ -278,6 +284,8 @@ internal fun DashboardTab(
     val monitorHours by viewModel.monitorHours.collectAsState()
     val dailyCheckInEnabled by viewModel.dailyCheckInEnabled.collectAsState()
     val dailyCheckInHour by viewModel.dailyCheckInHour.collectAsState()
+    val dailyDirectOnly by viewModel.dailyDirectOnly.collectAsState()
+    val receipts by viewModel.receipts.collectAsState()
     val dailyCheckInDue by viewModel.dailyCheckInDue.collectAsState()
     val dailyScheduleText by viewModel.dailyScheduleText.collectAsState()
     val dailyCheckInError by viewModel.dailyCheckInError.collectAsState()
@@ -301,7 +309,7 @@ internal fun DashboardTab(
         activityPermissionGranted = permissions.activity,
         notificationPermissionGranted = permissions.notification,
         hasEmergencyContacts = contacts.isNotEmpty(),
-        testSmsState = testSmsVerification.state
+        testSmsState = testSmsVerification.readinessState
     )
     val sosBlockReason = SafetyReadiness.sosBlockReason(
         smsSetupState = smsSetupState,
@@ -335,7 +343,9 @@ internal fun DashboardTab(
             onDismiss = { showDiagnostics = false },
             onOpenFieldVisit = { showDiagnostics = false; showFieldVisit = true },
             actualSmsObservation = actualSmsObservation,
-            testSmsObservation = testSmsObservation
+            testSmsObservation = testSmsObservation,
+            confirmedCount = contacts.count { receipts[it.id]?.confirmedAtMs != null },
+            contactCount = contacts.size
         )
     }
 
@@ -534,8 +544,16 @@ internal fun DashboardTab(
                 Column(Modifier.padding(16.dp)) {
                     Text("매일 안부 확인 · 선택 기능", fontWeight = FontWeight.Bold)
                     Text("사용 안 함을 선택하면 정기 안부 알림과 안부 미응답 문자를 보내지 않습니다. 무활동 감지는 계속 작동합니다.", fontSize = 14.sp)
-                    Text("정한 시각부터 2시간 동안 활동도 응답도 없으면 보호자에게 알립니다.", fontSize = 16.sp)
-                    Text("모니터링 중 잠금 해제·반복 걸음 등 활동이 감지되면 자동 완료됩니다. 12시간 등 무활동 설정과는 별도입니다.", fontSize = 14.sp)
+                    if (dailyCheckInEnabled) {
+                        if (!simpleHome) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("직접 응답만 인정", modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                            Switch(checked = dailyDirectOnly, onCheckedChange = viewModel::updateDailyDirectOnly,
+                                enabled = !dailyCheckInDue)
+                        }
+                        Text(if (dailyDirectOnly) "알림 후 2시간 안에 ‘괜찮아요’를 누르지 않으면 보호자에게 문자를 보냅니다. 잠금을 풀거나 걸어도 안부 요청은 유지됩니다."
+                            else "알림 후 2시간 동안 응답도 감지된 활동도 없으면 보호자에게 문자를 보냅니다. 잠금 해제나 걸음 등 활동이 감지되면 자동 완료됩니다.", fontSize = 16.sp)
+                        Text("무활동 감지 시간에는 영향을 주지 않는 설정입니다.", fontSize = 14.sp)
+                    }
                     if (dailyScheduleText.isNotBlank()) {
                         Text(dailyScheduleText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
@@ -686,6 +704,7 @@ private fun PermissionRow(label: String, granted: Boolean, request: () -> Unit) 
 @Composable
 private fun ContactsTab(viewModel: LifeLinkViewModel) {
     val contacts by viewModel.contacts.collectAsState()
+    val receipts by viewModel.receipts.collectAsState()
     val savedAlias by viewModel.deviceAlias.collectAsState()
     var alias by remember(savedAlias) { mutableStateOf(savedAlias) }
     var name by remember { mutableStateOf("") }
@@ -698,6 +717,7 @@ private fun ContactsTab(viewModel: LifeLinkViewModel) {
         item {
             Text("긴급 연락처", fontSize = 24.sp, fontWeight = FontWeight.Black)
             Text("최대 3명에게 사용자가 선택한 SMS SIM으로 긴급 문자를 보냅니다.")
+            Text("시험 문자가 도착했는지 보호자와 통화한 뒤 기록할 수 있습니다. 회선을 바꾸거나 다시 시험하면 해당 확인 기록이 초기화됩니다.")
         }
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -728,7 +748,8 @@ private fun ContactsTab(viewModel: LifeLinkViewModel) {
                 onValueChange = { phone = guardianPhoneDigits(it) },
                 label = { Text("전화번호") },
                 placeholder = { Text("000-0000-0000") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                supportingText = { Text("국내는 010 또는 +82 10, 해외는 +와 국가번호로 시작하세요.") },
                 visualTransformation = GuardianPhoneVisualTransformation,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -737,12 +758,12 @@ private fun ContactsTab(viewModel: LifeLinkViewModel) {
             Button(
                 onClick = {
                     viewModel.addContact(name, phone)
-                    if (name.isNotBlank() && phone.length >= 8 && contacts.size < 3) {
+                    if (name.isNotBlank() && isCompleteGuardianPhone(phone) && contacts.size < 3) {
                         name = ""
                         phone = ""
                     }
                 },
-                enabled = contacts.size < 3,
+                enabled = name.isNotBlank() && isCompleteGuardianPhone(phone) && contacts.size < 3,
                 modifier = Modifier.fillMaxWidth().height(56.dp)
             ) {
                 Icon(Icons.Default.Add, null)
@@ -752,6 +773,8 @@ private fun ContactsTab(viewModel: LifeLinkViewModel) {
         items(contacts, key = { it.id }) { contact ->
             ContactItem(
                 contact = contact,
+                receipt = receipts[contact.id],
+                onReceipt = { event, confirmed -> viewModel.setReceipt(contact.id, event, confirmed) },
                 onTest = { viewModel.sendTestSms(contact) },
                 onDelete = { viewModel.deleteContact(contact) }
             )
@@ -760,15 +783,41 @@ private fun ContactsTab(viewModel: LifeLinkViewModel) {
 }
 
 @Composable
-private fun ContactItem(contact: Contact, onTest: () -> Unit, onDelete: () -> Unit) {
+internal fun ContactItem(contact: Contact, receipt: TestReceipt?, onReceipt: (String, Boolean) -> Unit,
+    onTest: () -> Unit, onDelete: () -> Unit) {
+    var confirmReceipt by remember(receipt?.eventId) { mutableStateOf(false) }
+    if (confirmReceipt && receipt != null) {
+        AlertDialog(
+            onDismissRequest = { confirmReceipt = false },
+            title = { Text("${contact.name} 보호자가 직접 받았다고 알려주셨나요?") },
+            text = { Text("최근 시험 문자를 받았다고 확인한 경우에만 기록하세요. 이 기기에만 저장하며, 긴급 문자 발송에는 영향을 주지 않습니다.") },
+            confirmButton = {
+                Button(onClick = { confirmReceipt = false; onReceipt(receipt.eventId, true) }) { Text("확인했어요") }
+            },
+            dismissButton = { TextButton(onClick = { confirmReceipt = false }) { Text("취소") } }
+        )
+    }
     var confirmTest by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var showNumber by remember { mutableStateOf(false) }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("${contact.name} 보호자를 삭제할까요?") },
+            text = { Text("진행 중인 긴급 문자도 이 번호로 더 이상 재시도하지 않습니다. 통신사에 이미 접수한 문자는 회수할 수 없습니다. 다른 보호자에게는 계속 발송합니다.") },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("삭제하고 재시도 중단") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("취소") } }
+        )
+    }
     if (confirmTest) {
         AlertDialog(
             onDismissRequest = { confirmTest = false },
             title = { Text("테스트 문자를 보낼까요?") },
             text = {
                 Text(
-                    "${contact.name} 보호자에게 실제 SMS 1건을 보냅니다. " +
+                    "${contact.name} 보호자(${formatGuardianPhone(contact.phoneNumber)})에게 실제 SMS를 보냅니다. 긴 문자는 여러 건으로 과금될 수 있습니다. " +
                         "이 문자는 자동 재시도하지 않으며 60초 동안 다시 보낼 수 없습니다."
                 )
             },
@@ -794,13 +843,28 @@ private fun ContactItem(contact: Contact, onTest: () -> Unit, onDelete: () -> Un
         ) {
             Column(Modifier.weight(1f)) {
                 Text(contact.name, fontWeight = FontWeight.Bold)
-                Text(contact.phoneNumber)
+                TextButton(onClick = { showNumber = !showNumber }) {
+                    Text(if (showNumber) "${formatGuardianPhone(contact.phoneNumber)} · 숨기기"
+                        else "**** ${contact.phoneNumber.takeLast(4)} · 번호 확인")
+                }
+                if (!isCompleteGuardianPhone(guardianPhoneDigits(contact.phoneNumber))) {
+                    Text("기존 번호를 확인해 주세요. 잘못된 번호는 삭제 후 다시 등록하세요.", color = MaterialTheme.colorScheme.error)
+                }
                 TextButton(
                     onClick = { confirmTest = true },
                     modifier = Modifier.height(56.dp)
                 ) { Text("테스트 문자 보내기") }
+                when {
+                    receipt == null -> Text("현재 회선의 시험 문자 수신 기록 없음")
+                    receipt.confirmedAtMs == null ->
+                        OutlinedButton(onClick = { confirmReceipt = true }) { Text("시험 문자 수신 확인 기록") }
+                    else -> {
+                        Text("시험 문자 수신 · 직접 기록\n${diagnosticTime(receipt.confirmedAtMs)}")
+                        TextButton(onClick = { onReceipt(receipt.eventId, false) }) { Text("확인 기록 취소") }
+                    }
+                }
             }
-            IconButton(onClick = onDelete, modifier = Modifier.size(56.dp)) {
+            IconButton(onClick = { confirmDelete = true }, modifier = Modifier.size(56.dp)) {
                 Icon(Icons.Default.Delete, contentDescription = "삭제", tint = MaterialTheme.colorScheme.error)
             }
         }
@@ -877,7 +941,7 @@ private fun LogsTab(viewModel: LifeLinkViewModel) {
         if (showFamilyReviews) {
             item {
                 Text("이 단말에 기록한 메모입니다. 원격 보호자의 응답이나 문자 수신·열람을 자동 확인한 결과가 아닙니다.")
-                Text("가족 확인 기록은 90일 후 정리됩니다. 진행 중인 문자 발송은 기록 삭제로 취소되지 않습니다.")
+                Text("가족 확인과 시험 문자 수신 확인 기록은 90일 후 정리됩니다. 기록을 삭제해도 이미 접수한 문자와 진행 중인 재시도는 취소되지 않습니다.")
                 Text("최근 20건 · 사건 발생 시각 최신순")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(FamilyReviewFilter.entries) { filter ->
@@ -931,11 +995,17 @@ private fun SosCountdownDialog(seconds: Int, onCancel: () -> Unit) {
 }
 
 @Composable
-private fun DailyCheckInDialog(onSafe: () -> Unit, onHelp: () -> Unit) {
+private fun DailyCheckInDialog(deadlineMs: Long, directOnly: Boolean, onSafe: () -> Unit, onHelp: () -> Unit) {
     AlertDialog(
         onDismissRequest = {},
         title = { Text("오늘도 괜찮으신가요?") },
-        text = { Text("큰 버튼 하나를 눌러 오늘의 안부를 알려 주세요.") },
+        text = {
+            Column {
+                Text(if (directOnly) "직접 응답 설정입니다. ‘괜찮아요’를 눌러야 완료됩니다."
+                    else "큰 버튼 하나를 눌러 오늘의 안부를 알려 주세요.")
+                if (deadlineMs > 0L) Text("미응답 문자 발송 예정 ${diagnosticTime(deadlineMs)}")
+            }
+        },
         confirmButton = {
             Button(onClick = onSafe, modifier = Modifier.fillMaxWidth().height(56.dp)) {
                 Text("괜찮아요", fontWeight = FontWeight.Bold)
@@ -949,12 +1019,12 @@ private fun DailyCheckInDialog(onSafe: () -> Unit, onHelp: () -> Unit) {
     )
 }
 @Composable
-private fun PreAlertDialog(onDismiss: () -> Unit) {
+private fun PreAlertDialog(deadlineMs: Long, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = {},
         icon = { Icon(Icons.Default.Warning, null) },
         title = { Text("잘 계신가요?") },
-        text = { Text("30분 안에 활동이 감지되거나 '무사합니다'를 누르면 취소됩니다. 활동도 응답도 없으면 보호자에게 긴급 문자를 보냅니다.") },
+        text = { Text("${com.example.monitoring.deadlineNotice(deadlineMs, System.currentTimeMillis())}\n활동이 감지되거나 '무사합니다'를 누르면 취소됩니다.") },
         confirmButton = {
             Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth().height(56.dp)) {
                 Text("무사합니다", fontWeight = FontWeight.Bold)
@@ -999,7 +1069,8 @@ private fun PrivacyDialog(onDismiss: () -> Unit, onOpenPolicy: () -> Unit) {
                     "긴급 시 사용자 이름, 발송 사유, 마지막 감지 활동·예정 마감·점검 시각과 배터리 상태를 문자 유형에 따라 등록한 보호자에게 기기 SIM 문자로 전달합니다. 활동 감시를 확인할 수 없으면 기록 누락 가능성도 안내합니다. " +
                     "위치, Firebase, Twilio, 광고 SDK, 광고 ID, 결제 SDK 또는 외부 클라우드는 사용하지 않습니다. " +
                     "현장 점검 요약은 미리보기와 별도 동의 후 사용자가 선택한 외부 앱으로만 수동 공유할 수 있습니다. 이름·전화번호·정확한 활동 이력·문자 본문은 제외하고 임시 점검 별칭은 선택한 경우에만 포함합니다. 외부 앱의 전송·보관은 해당 앱에서 관리합니다. " +
-                    "동작·가족 확인 기록은 90일 후 정리되며 기록 삭제로 지울 수 있습니다. 앱 데이터는 기기 백업에서 제외되며 앱 삭제 시 제거됩니다.",
+                    "시험 문자 수신은 보호자에게 확인한 뒤 직접 기록합니다. 동작·가족 확인·시험 문자 수신 기록은 90일 후 정리되며 기록 삭제로 지울 수 있습니다. 보호자 삭제 시 해당 번호로 새 발송 요청을 중단합니다. " +
+                    "앱 데이터는 기기 백업에서 제외되며 앱 삭제 시 제거됩니다. 발송 문자는 기기 문자 앱과 상대방 기기에 별도로 남을 수 있으며 회수할 수 없습니다.",
                 modifier = Modifier.verticalScroll(rememberScrollState())
             )
         },

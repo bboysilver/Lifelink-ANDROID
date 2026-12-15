@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SafetyRecipient::class,
         SafetyFollowUp::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -36,7 +36,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "lifelink_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                 INSTANCE = instance
                 instance
@@ -82,6 +82,15 @@ abstract class AppDatabase : RoomDatabase() {
                     "CREATE INDEX IF NOT EXISTS `index_safety_recipients_incidentId` " +
                         "ON `safety_recipients` (`incidentId`)"
                 )
+            }
+        }
+
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Older versions treated receipt of any delivery report as proof of delivery.
+                db.execSQL("UPDATE safety_recipients SET dispatchState = 'SENT' WHERE dispatchState = 'DELIVERED'")
+                db.execSQL("UPDATE event_logs SET type = 'SMS_DELIVERY_UNCONFIRMED', message = '이전 버전 문자 기록 · 전달 여부 미확인' WHERE type = 'SMS_DELIVERED'")
+                db.execSQL("UPDATE safety_recipients SET phoneNumber = '', name = '' WHERE contactId NOT IN (SELECT id FROM contacts)")
             }
         }
 

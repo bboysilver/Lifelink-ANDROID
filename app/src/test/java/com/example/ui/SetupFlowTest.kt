@@ -18,8 +18,15 @@ class SetupFlowTest {
     }
 
     @Test
-    fun guardianPhoneIgnoresNonDigitsAndStopsAtElevenDigits() {
-        assertEquals("010-1234-5678", formatGuardianPhone("010a1234-567899"))
+    fun guardianPhoneDoesNotTurnInvalidInputIntoADifferentNumber() {
+        assertEquals("010a1234-567899", guardianPhoneDigits("010a1234-567899"))
+        assertEquals("010123456789", guardianPhoneDigits("010123456789"))
+        assertEquals("+14155550123", guardianPhoneDigits("+1 415 555 0123"))
+    }
+
+    @Test
+    fun internationalKoreanMobileRetainsEverySubscriberDigit() {
+        assertEquals("01000000000", guardianPhoneDigits("+82 10 0000 0000"))
     }
 
     @Test

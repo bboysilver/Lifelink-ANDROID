@@ -45,6 +45,7 @@ class SetupInputUiTest {
                     onRefreshDevice = {},
                     onSelectSmsLine = {},
                     onAddContact = { _, _ -> },
+                    onDeleteContact = {},
                     onRequestSms = {},
                     onRequestPhone = {},
                     onRequestActivity = {},

@@ -13,7 +13,22 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 
+internal fun confirmedAction(label: String, intent: PendingIntent): NotificationCompat.Action =
+    NotificationCompat.Action.Builder(0, label, intent).setAuthenticationRequired(true).build()
+
+internal fun deadlineNotice(deadlineMs: Long, nowMs: Long? = null): String {
+    val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA).format(java.util.Date(deadlineMs))
+    val remaining = if (nowMs == null) "" else {
+        val seconds = (deadlineMs - nowMs).coerceAtLeast(0L) / 1000
+        " · ${seconds / 60}분 ${seconds % 60}초 남음"
+    }
+    return "발송 예정 $time$remaining"
+}
+
+enum class AlertSound { BLOCKED, SILENT, CONFIGURED, UNKNOWN }
+
 object SafetyNotificationCapability {
+    private const val PREVIEW_ID = 1011
     const val ALERT_CHANNEL_ID = "lifelink_safety_alerts_unbadged"
     const val STATUS_CHANNEL_ID = "lifelink_safety_status_unbadged"
     const val MONITORING_CHANNEL_ID = "lifelink_monitoring_unbadged"
@@ -99,6 +114,38 @@ object SafetyNotificationCapability {
             it.id == SafetySmsStatusNotifier.CONFIRMED_NOTIFICATION_ID &&
                 it.notification.channelId == LEGACY_STATUS_CHANNEL_ID
         }.forEach { manager.cancel(it.tag, it.id) }
+    }
+
+    fun alertSound(context: Context): AlertSound {
+        if (!canPost(context)) return AlertSound.BLOCKED
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return AlertSound.UNKNOWN
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val channel = manager.getNotificationChannel(ALERT_CHANNEL_ID)
+            ?: manager.getNotificationChannel(LEGACY_ALERT_CHANNEL_ID)
+            ?: return AlertSound.UNKNOWN
+        return if (channel.importance < NotificationManager.IMPORTANCE_DEFAULT || channel.sound == null)
+            AlertSound.SILENT else AlertSound.CONFIGURED
+    }
+
+    @SuppressLint("MissingPermission")
+    internal fun preview(context: Context): Boolean {
+        if (!canPost(context)) return false
+        createAlertChannel(context)
+        val notification = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("라이프링크 · 알림 소리 점검")
+            .setContentText("기기 점검용 알림입니다. 보호자에게 문자를 보내지 않습니다.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
+            .setTimeoutAfter(10_000L)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_NONE)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(PREVIEW_ID, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
     fun canPost(context: Context): Boolean {

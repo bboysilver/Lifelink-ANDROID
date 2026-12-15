@@ -33,6 +33,7 @@ import com.example.monitoring.SafetyNotificationCapability
 import com.example.monitoring.SafetySmsRetryWorker
 import com.example.monitoring.SmsDeviceManager
 import com.example.monitoring.SmsDispatchStore
+import com.example.monitoring.TestReceipt
 import com.example.monitoring.SmsQueueResult
 import com.example.monitoring.SmsRetryPolicy
 import com.example.monitoring.SmsSetupIssue
@@ -119,6 +120,13 @@ class LifeLinkViewModel(application: Application) : AndroidViewModel(application
 
     private val _dailyCheckInHour = MutableStateFlow(9)
     val dailyCheckInHour: StateFlow<Int> = _dailyCheckInHour.asStateFlow()
+
+    private val _dailyDirectOnly = MutableStateFlow(monitoringStore.dailyDirectOnly)
+    val dailyDirectOnly = _dailyDirectOnly.asStateFlow()
+    private val _dailyDeadline = MutableStateFlow(0L)
+    val dailyDeadline = _dailyDeadline.asStateFlow()
+    private val _receipts = MutableStateFlow<Map<Int, TestReceipt>>(emptyMap())
+    internal val receipts = _receipts.asStateFlow()
 
     private val _dailyCheckInDue = MutableStateFlow(false)
     val dailyCheckInDue: StateFlow<Boolean> = _dailyCheckInDue.asStateFlow()
@@ -273,6 +281,15 @@ class LifeLinkViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             repository.insertLog("SENSOR_RESET", "활동 확인으로 안심 마감시각을 갱신했습니다.", reason)
         }
+        refreshUi()
+    }
+
+    fun updateDailyDirectOnly(enabled: Boolean) {
+        if (monitoringStore.dailyCheckInStatus().needsResponse) {
+            logValidationError("진행 중인 안부 확인을 마친 뒤 응답 방식을 바꿔 주세요.")
+            return
+        }
+        monitoringStore.dailyDirectOnly = enabled
         refreshUi()
     }
 
@@ -466,10 +483,10 @@ class LifeLinkViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun addContact(name: String, phone: String) {
-        val normalizedPhone = phone.filter(Char::isDigit)
+        val normalizedPhone = guardianPhoneDigits(phone)
         when {
             name.isBlank() -> logValidationError("보호자 이름을 입력해 주세요.")
-            normalizedPhone.length !in 8..15 -> logValidationError("올바른 보호자 전화번호를 입력해 주세요.")
+            !isCompleteGuardianPhone(normalizedPhone) -> logValidationError("보호자 휴대전화 번호와 국가번호를 확인해 주세요.")
             contacts.value.size >= 3 -> logValidationError("긴급 연락처는 최대 3명까지 등록할 수 있습니다.")
             else -> viewModelScope.launch {
                 when (repository.insertContact(Contact(name = name.trim(), phoneNumber = normalizedPhone))) {
@@ -481,6 +498,16 @@ class LifeLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    internal fun setReceipt(id: Int, eventId: String, confirmed: Boolean) {
+        val line = readySmsLineOrLog() ?: return
+        if (contacts.value.none { it.id == id } ||
+            !smsDispatchStore.setReceipt(id, line.subscriptionId, eventId, confirmed)
+        ) {
+            logValidationError("연락처나 시험 문자 상태가 바뀌었습니다. 다시 확인해 주세요.")
+        }
+        refreshUi()
+    }
+
     fun sendTestSms(contact: Contact) {
         if (
             ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) !=
@@ -490,6 +517,10 @@ class LifeLinkViewModel(application: Application) : AndroidViewModel(application
             return
         }
         val smsLine = readySmsLineOrLog() ?: return
+        if (monitoringStore.testSmsVerification.state == TestSmsVerificationState.PENDING) {
+            logValidationError("앞선 시험 문자 발송 결과를 확인한 뒤 다시 시도해 주세요.")
+            return
+        }
         val nowMs = System.currentTimeMillis()
         val cooldownRemainingMs = smsDispatchStore.reserveTestSend(contact.id, nowMs)
         if (cooldownRemainingMs > 0L) {
@@ -498,10 +529,10 @@ class LifeLinkViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
+        val eventId = EmergencySmsSender.testEventId(nowMs, contact.id)
+        monitoringStore.markTestSmsPending(contact.id, eventId)
+        refreshUi()
         viewModelScope.launch(Dispatchers.IO) {
-            val eventId = EmergencySmsSender.testEventId(nowMs, contact.id)
-            monitoringStore.markTestSmsPending(contact.id, eventId)
-            refreshUi()
             try {
                 val result = EmergencySmsSender(context).queue(
                     eventId = eventId,
@@ -511,10 +542,15 @@ class LifeLinkViewModel(application: Application) : AndroidViewModel(application
                     retryPolicy = SmsRetryPolicy.ONE_SHOT,
                     nowMs = nowMs
                 )
+                if (smsDispatchStore.status(eventId).state == com.example.monitoring.SmsDispatchState.CANCELLED) {
+                    monitoringStore.forgetTestContact(contact.id)
+                    refreshUi()
+                    return@launch
+                }
                 repository.insertLog(
                     "SMS_TEST_QUEUED",
                     if (result == SmsQueueResult.QUEUED) {
-                        "${contact.name} 보호자에게 1회 전용 테스트 문자를 요청했습니다."
+                        "보호자에게 1회 전용 테스트 문자를 요청했습니다."
                     } else {
                         "테스트 문자 발송 결과를 기다리고 있습니다."
                     }
@@ -527,8 +563,8 @@ class LifeLinkViewModel(application: Application) : AndroidViewModel(application
                 )
                 repository.insertLog(
                     "SMS_FAILED",
-                    "${contact.name} 보호자 테스트 문자 요청에 실패했습니다.",
-                    error.message ?: "알 수 없는 오류"
+                    "보호자 테스트 문자 요청에 실패했습니다.",
+                    error.javaClass.simpleName
                 )
                 refreshUi()
             }
@@ -536,7 +572,7 @@ class LifeLinkViewModel(application: Application) : AndroidViewModel(application
     }
     fun deleteContact(contact: Contact) {
         viewModelScope.launch {
-            if (monitoringStore.desiredEnabled && monitoringStore.testSmsVerification.contactId == contact.id) {
+            if (monitoringStore.desiredEnabled && monitoringStore.testSmsVerification.verifiedContactIds == setOf(contact.id)) {
                 logValidationError("시험 문자로 확인한 보호자입니다. 모니터링을 중지한 뒤 삭제하고, 새 보호자에게 시험 문자를 보내 주세요.")
                 return@launch
             }
@@ -546,9 +582,8 @@ class LifeLinkViewModel(application: Application) : AndroidViewModel(application
                 logValidationError("안전 기능을 사용하는 동안 보호자 1명은 필요합니다. 다른 보호자를 먼저 등록하거나 안전 기능을 중지해 주세요.")
                 return@launch
             }
-            if (monitoringStore.testSmsVerification.contactId == contact.id) {
-                monitoringStore.invalidateTestSmsVerification()
-            }
+            smsDispatchStore.forgetTest(contact.id)
+            monitoringStore.forgetTestContact(contact.id)
             refreshUi()
         }
     }
@@ -570,6 +605,7 @@ class LifeLinkViewModel(application: Application) : AndroidViewModel(application
 
     fun selectSmsLine(subscriptionId: Int) {
         if (monitoringStore.smsSubscriptionId != subscriptionId) {
+            contacts.value.forEach { smsDispatchStore.forgetTest(it.id) }
             monitoringStore.invalidateTestSmsVerification()
         }
         monitoringStore.smsSubscriptionId = subscriptionId
@@ -598,7 +634,7 @@ class LifeLinkViewModel(application: Application) : AndroidViewModel(application
             PackageManager.PERMISSION_GRANTED,
         notificationPermissionGranted = SafetyNotificationCapability.canPost(context),
         hasEmergencyContacts = contacts.value.isNotEmpty(),
-        testSmsState = monitoringStore.testSmsVerification.state
+        testSmsState = monitoringStore.testSmsVerification.readinessState
     )
 
     private fun readySmsLineOrLog(): com.example.monitoring.SmsLine? {
@@ -657,12 +693,18 @@ class LifeLinkViewModel(application: Application) : AndroidViewModel(application
                 activityPermissionGranted = diagnosticEnvironment.activityGranted,
                 notificationPermissionGranted = diagnosticEnvironment.notificationsGranted,
                 hasEmergencyContacts = contacts.value.isNotEmpty(),
-                testSmsState = monitoringStore.testSmsVerification.state
+                testSmsState = monitoringStore.testSmsVerification.readinessState
             ),
             checkedAtMs = System.currentTimeMillis()
         )
         _dailyCheckInEnabled.value = monitoringStore.dailyCheckInEnabled
         _dailyCheckInHour.value = monitoringStore.dailyCheckInHour
+        _dailyDirectOnly.value = monitoringStore.dailyDirectOnly
+        _dailyDeadline.value = monitoringStore.dailyResponseDeadlineAtMs
+        val line = (_smsSetupState.value as? SmsSetupState.Ready)?.line
+        _receipts.value = if (line == null) emptyMap() else contacts.value.mapNotNull { contact ->
+            smsDispatchStore.testReceipt(contact.id, line.subscriptionId)?.let { contact.id to it }
+        }.toMap()
         _dailyCheckInDue.value = monitoringStore.dailyCheckInStatus().phase.let {
             it == DailyCheckInPhase.DUE || it == DailyCheckInPhase.OVERDUE
         }

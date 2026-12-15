@@ -26,15 +26,25 @@ internal object SafetySmsStatusNotifier {
             SafetySmsEventType.SOS -> "SOS 문자"
             SafetySmsEventType.DAILY -> "안부 미응답 문자"
         }
-        val failedCount = statuses.count { it.state == SmsDispatchState.FAILED_FINAL }
+        val cancelled = statuses.count { it.state == SmsDispatchState.CANCELLED }
+        val deliveryFailures = statuses.count { it.deliveryFailed }
+        val failedCount = statuses.count { it.state == SmsDispatchState.FAILED_FINAL } + cancelled + deliveryFailures
         val title: String
         val body: String
-        when (failedCount) {
-            0 -> {
+        when {
+            deliveryFailures > 0 -> {
+                title = "$label 전달 실패 보고"
+                body = "보호자 ${statuses.size}명 중 ${deliveryFailures}명의 문자 전달에 실패했습니다. 다른 방법으로 바로 연락해 주세요."
+            }
+            cancelled > 0 -> {
+                title = "$label 수신자 변경"
+                body = "발송 확인 ${statuses.size - failedCount}명 · 삭제로 중단 ${cancelled}명 · 미확인 ${failedCount - cancelled}명. 필요하면 직접 연락해 주세요."
+            }
+            failedCount == 0 -> {
                 title = "$label 발송 확인"
                 body = "모든 보호자 문자 발송이 확인되었습니다."
             }
-            statuses.size -> {
+            failedCount == statuses.size -> {
                 title = "$label 발송 확인 필요"
                 body = "보호자 ${statuses.size}명 모두 문자 발송을 확인하지 못했습니다. 직접 연락해 주세요."
             }
@@ -46,6 +56,7 @@ internal object SafetySmsStatusNotifier {
         SafetyNotificationCapability.createAlertChannel(appContext)
         val confirmed = failedCount == 0
         if (confirmed) NotificationManagerCompat.from(appContext).cancel(incidentId, NOTIFICATION_ID)
+        else NotificationManagerCompat.from(appContext).cancel(incidentId, CONFIRMED_NOTIFICATION_ID)
         if (!SafetyNotificationCapability.canPost(appContext)) return
         if (confirmed) SafetyNotificationCapability.createStatusChannel(appContext)
         val guidance = if (type == SafetySmsEventType.EMERGENCY) {

@@ -7,6 +7,9 @@ enum class ContactInsertResult { ADDED, DUPLICATE, LIMIT_REACHED }
 
 @Dao
 interface ContactDao {
+    @Query("SELECT * FROM contacts WHERE id = :id")
+    suspend fun getContact(id: Int): Contact?
+
     @Query("SELECT * FROM contacts ORDER BY createdAt ASC")
     fun getAllContacts(): Flow<List<Contact>>
 
@@ -15,6 +18,9 @@ interface ContactDao {
 
     @Delete
     suspend fun deleteContact(contact: Contact)
+
+    @Query("UPDATE safety_recipients SET phoneNumber = '', name = '' WHERE contactId = :contactId")
+    suspend fun forgetRecipient(contactId: Int)
 
     @Query("SELECT COUNT(*) FROM contacts")
     suspend fun getContactCount(): Int
@@ -36,6 +42,8 @@ interface ContactDao {
     @Transaction
     suspend fun deleteContactIfAllowed(contact: Contact, requireRemainingContact: Boolean): Boolean {
         if (requireRemainingContact && getContactCount() <= 1) return false
+        if (getContact(contact.id) != contact) return false
+        forgetRecipient(contact.id)
         deleteContact(contact)
         return true
     }

@@ -194,6 +194,7 @@ internal class SafetySmsRetryTask(
             return null
         }
 
+        if (recipient.phoneNumber.isBlank()) SmsDispatchStore(appContext).cancelRecipient(eventId, nowMs)
         var status = sender.status(eventId, nowMs)
         incidents.recordStatus(eventId, status)
         if (status.isResolved) {

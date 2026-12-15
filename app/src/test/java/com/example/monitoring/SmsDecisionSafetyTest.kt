@@ -62,7 +62,7 @@ class SmsDecisionSafetyTest {
 
     @Test fun legacyInterruptedDeliveryCommitIsReconciledWithoutReplayingACallback() {
         seedInterruptedCommit(SmsCallbackStage.DELIVERED)
-        assertEquals(SmsDispatchState.DELIVERED, store.status(EVENT).state)
+        assertEquals(SmsDispatchState.SENT, store.status(EVENT).state)
         assertEquals(0L, store.status(EVENT).retryAtMs)
     }
 

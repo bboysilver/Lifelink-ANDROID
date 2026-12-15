@@ -27,6 +27,24 @@ class QuietNotificationChannelTest {
     }
 
     @Test
+    fun silentAlertChannelStaysSilentAndPreviewDoesNotReplaceWarning() {
+        manager.createNotificationChannel(NotificationChannel(
+            "lifelink_safety_alerts", "legacy", NotificationManager.IMPORTANCE_HIGH
+        ).apply { setSound(null, null) })
+        assertEquals(AlertSound.SILENT, SafetyNotificationCapability.alertSound(context))
+        SafetyNotificationCapability.createAlertChannel(context)
+        manager.notify(InactivityDeadlineTask.PRE_ALERT_NOTIFICATION_ID,
+            NotificationCompat.Builder(context, SafetyNotificationCapability.ALERT_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_dialog_info).build())
+        assertTrue(SafetyNotificationCapability.preview(context))
+        assertEquals(AlertSound.SILENT, SafetyNotificationCapability.alertSound(context))
+        assertEquals(2, manager.activeNotifications.size)
+        assertEquals(10_000L, manager.activeNotifications.single {
+            it.id != InactivityDeadlineTask.PRE_ALERT_NOTIFICATION_ID
+        }.notification.timeoutAfter)
+    }
+
+    @Test
     fun upgradeUsesNewUnbadgedChannelWithoutChangingExistingChannels() {
         manager.createNotificationChannel(NotificationChannel(
             "lifelink_monitoring", "legacy", NotificationManager.IMPORTANCE_LOW

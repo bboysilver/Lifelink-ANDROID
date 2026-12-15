@@ -84,7 +84,7 @@ internal class SafetyMessageDispatcher(
             return null
         }
 
-        val sender = EmergencySmsSender(context)
+        val sender = EmergencySmsSender(context, repository = repository)
         // The Room transaction above suspends. Activity can invalidate a new
         // inactivity incident before its first SMS was ever handed to a modem.
         if (!canCreateIncident() && snapshot.recipients.all { sender.status(it.eventId).attempt == 0 }) {
@@ -106,7 +106,7 @@ internal class SafetyMessageDispatcher(
                     queuedAny = true
                     repository.insertLog(
                         "SMS_QUEUED",
-                        "${recipient.name} 보호자 문자 발송 결과를 기다리고 있습니다."
+                        "보호자 문자 발송 결과를 기다리고 있습니다."
                     )
                 }
             } catch (error: CancellationException) {
@@ -114,8 +114,8 @@ internal class SafetyMessageDispatcher(
             } catch (error: Exception) {
                 repository.insertLog(
                     "SMS_FAILED",
-                    "${recipient.name} 보호자 문자 발송 요청에 실패했습니다.",
-                    error.message ?: "알 수 없는 오류"
+                    "보호자 문자 발송 요청에 실패했습니다.",
+                    error.javaClass.simpleName
                 )
             }
             incidents.recordStatus(recipient.eventId, sender.status(recipient.eventId))

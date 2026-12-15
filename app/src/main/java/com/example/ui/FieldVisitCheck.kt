@@ -4,6 +4,7 @@ import com.example.data.FamilyFollowUpStatus
 import com.example.data.SafetyReviewItem
 import com.example.monitoring.SmsDispatchState
 import com.example.monitoring.SmsDispatchStore
+import com.example.monitoring.SmsStatusReceiver
 import com.example.monitoring.SmsSetupState
 import com.example.monitoring.SmsSetupIssue
 import java.text.SimpleDateFormat
@@ -23,6 +24,7 @@ internal enum class CheckResult(val label: String) {
 internal enum class SmsObservationState(val label: String) {
     QUEUED("결과 대기 (QUEUED) · 발송 미확인"),
     SENT("발송 확인 (SENT) · 전달 미확인"),
+    DELIVERY_FAILED("발송 후 통신사 전달 실패 보고"),
     DELIVERED("전달 확인 (DELIVERED) · 열람 미확인"),
     FAILED_RETRYABLE("발송 확인 실패 (FAILED_RETRYABLE)"),
     FAILED_FINAL("발송 확인 실패 (FAILED_FINAL)"),
@@ -45,7 +47,8 @@ internal fun smsObservation(
     isTest,
     if (resultCode == SmsDispatchStore.RESULT_CALLBACK_TIMEOUT) SmsObservationState.UNKNOWN else when (state) {
         SmsDispatchState.QUEUED.name -> SmsObservationState.QUEUED
-        SmsDispatchState.SENT.name -> SmsObservationState.SENT
+        SmsDispatchState.SENT.name -> if (resultCode == SmsStatusReceiver.RESULT_DELIVERY_FAILED)
+            SmsObservationState.DELIVERY_FAILED else SmsObservationState.SENT
         SmsDispatchState.DELIVERED.name -> SmsObservationState.DELIVERED
         SmsDispatchState.FAILED_RETRYABLE.name -> SmsObservationState.FAILED_RETRYABLE
         SmsDispatchState.FAILED_FINAL.name -> SmsObservationState.FAILED_FINAL

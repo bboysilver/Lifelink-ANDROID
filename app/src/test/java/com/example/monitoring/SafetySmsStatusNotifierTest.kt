@@ -40,6 +40,18 @@ class SafetySmsStatusNotifierTest {
     }
 
     @Test
+    fun aNegativeReportReplacesTheEarlierQuietConfirmation() {
+        val initial = status(SmsDispatchState.SENT)
+        SafetySmsStatusNotifier.showCompletion(context, SafetySmsEventType.DAILY, listOf(initial), "daily:10")
+        val failed = initial.copy(lastResultCode = SmsStatusReceiver.RESULT_DELIVERY_FAILED)
+        SafetySmsStatusNotifier.showCompletion(context, SafetySmsEventType.DAILY, listOf(failed), "daily:10")
+        val warning = manager.activeNotifications.single()
+        assertEquals(SafetySmsStatusNotifier.NOTIFICATION_ID, warning.id)
+        assertTrue(warning.notification.extras.getString(Notification.EXTRA_TITLE)!!.contains("전달 실패"))
+        assertEquals(SafetyNotificationCapability.ALERT_CHANNEL_ID, warning.notification.channelId)
+    }
+
+    @Test
     fun confirmedSendAndDeliveryAreReportedAsSendConfirmation() {
         SafetySmsStatusNotifier.showCompletion(
             context, SafetySmsEventType.EMERGENCY,

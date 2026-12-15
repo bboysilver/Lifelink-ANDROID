@@ -132,10 +132,12 @@ class SosService : Service() {
             createChannel(context)
             if (SafetyNotificationCapability.canPost(context)) {
                 NotificationManagerCompat.from(context).notify(
-                    SafetySmsStatusNotifier.NOTIFICATION_ID, notification(context, title, body, false)
+                    SOS_STATUS_ID, notification(context, title, body, false)
                 )
             }
         }
+
+        private const val SOS_STATUS_ID = 1010
 
         private fun notification(context: Context, title: String, body: String, cancellable: Boolean): Notification {
             if (cancellable) SafetyNotificationCapability.createStatusChannel(context)
@@ -153,12 +155,12 @@ class SosService : Service() {
                 .setContentIntent(PendingIntent.getActivity(context, 0, MainActivity.openIntent(context),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             if (cancellable) {
-                builder.setOngoing(true).addAction(0, "SOS 취소", PendingIntent.getService(
+                builder.setOngoing(true).addAction(confirmedAction("SOS 취소", PendingIntent.getService(
                     context, 4, Intent(context, SosService::class.java).setAction(ACTION_CANCEL)
                         .setData("lifelink://cancel-sos/${MonitoringStore(context).pendingSosEventMs}".toUri())
                         .putExtra(EXTRA_EVENT_MS, MonitoringStore(context).pendingSosEventMs),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                ))
+                )))
             }
             return builder.build()
         }

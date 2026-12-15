@@ -4,16 +4,20 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import com.example.data.Contact
+import com.example.data.AppDatabase
+import com.example.data.LifeLinkRepository
 
 enum class SmsQueueResult { QUEUED, WAITING, ALREADY_RESOLVED, FAILED_FINAL }
 
 class EmergencySmsSender(
     private val context: Context,
     private val dispatchStore: SmsDispatchStore = SmsDispatchStore(context),
-    private val deviceManager: SmsDeviceManager = SmsDeviceManager(context)
+    private val deviceManager: SmsDeviceManager = SmsDeviceManager(context),
+    private val repository: LifeLinkRepository = LifeLinkRepository(AppDatabase.getDatabase(context))
 ) {
-    fun queue(
+    suspend fun queue(
         eventId: String,
         contact: Contact,
         message: String,
@@ -27,7 +31,23 @@ class EmergencySmsSender(
             return SmsQueueResult.ALREADY_RESOLVED
         }
         if (current.state == SmsDispatchState.FAILED_FINAL) return SmsQueueResult.FAILED_FINAL
+        if (current.state == SmsDispatchState.CANCELLED) return SmsQueueResult.ALREADY_RESOLVED
+        return repository.withRegisteredContact(contact) {
+            submit(eventId, contact, message, subscriptionId, retryPolicy, nowMs)
+        } ?: run {
+            dispatchStore.cancelRecipient(eventId, nowMs)
+            SmsQueueResult.ALREADY_RESOLVED
+        }
+    }
 
+    private fun submit(
+        eventId: String,
+        contact: Contact,
+        message: String,
+        subscriptionId: Int,
+        retryPolicy: SmsRetryPolicy,
+        nowMs: Long
+    ): SmsQueueResult {
         val phone = contact.phoneNumber.filter { it.isDigit() || it == '+' }
         require(phone.length >= 8) { "Invalid emergency contact number" }
         val manager: android.telephony.SmsManager
@@ -36,7 +56,7 @@ class EmergencySmsSender(
             manager = deviceManager.managerFor(subscriptionId)
             parts = manager.divideMessage(message)
         } catch (error: Exception) {
-            val failedAttempt = dispatchStore.beginAttempt(eventId, 1, retryPolicy, nowMs)
+            val failedAttempt = dispatchStore.beginAttempt(eventId, 1, retryPolicy, nowMs, subscriptionId = subscriptionId)
             if (failedAttempt != null) {
                 dispatchStore.markQueueFailure(
                     eventId,
@@ -51,7 +71,7 @@ class EmergencySmsSender(
             }
             throw error
         }
-        val attempt = dispatchStore.beginAttempt(eventId, parts.size, retryPolicy, nowMs)
+        val attempt = dispatchStore.beginAttempt(eventId, parts.size, retryPolicy, nowMs, subscriptionId = subscriptionId)
             ?: return SmsQueueResult.WAITING
 
         try {
@@ -61,7 +81,6 @@ class EmergencySmsSender(
                 sentIntents += statusIntent(
                     action = SmsStatusReceiver.ACTION_SMS_SENT,
                     eventId = eventId,
-                    contact = contact,
                     attempt = attempt,
                     partIndex = partIndex,
                     totalParts = parts.size
@@ -69,7 +88,6 @@ class EmergencySmsSender(
                 deliveredIntents += statusIntent(
                     action = SmsStatusReceiver.ACTION_SMS_DELIVERED,
                     eventId = eventId,
-                    contact = contact,
                     attempt = attempt,
                     partIndex = partIndex,
                     totalParts = parts.size
@@ -100,12 +118,10 @@ class EmergencySmsSender(
     private fun statusIntent(
         action: String,
         eventId: String,
-        contact: Contact,
         attempt: Int,
         partIndex: Int,
         totalParts: Int
     ): PendingIntent {
-        val phoneDigits = contact.phoneNumber.filter(Char::isDigit)
         val intent = Intent(context, SmsStatusReceiver::class.java).apply {
             this.action = action
             data = Uri.Builder()
@@ -117,18 +133,22 @@ class EmergencySmsSender(
                 .appendPath(partIndex.toString())
                 .build()
             putExtra(SmsStatusReceiver.EXTRA_EVENT_ID, eventId)
-            putExtra(SmsStatusReceiver.EXTRA_CONTACT_NAME, contact.name)
-            putExtra(SmsStatusReceiver.EXTRA_PHONE_SUFFIX, phoneDigits.takeLast(4))
             putExtra(SmsStatusReceiver.EXTRA_ATTEMPT, attempt)
             putExtra(SmsStatusReceiver.EXTRA_PART_INDEX, partIndex)
             putExtra(SmsStatusReceiver.EXTRA_TOTAL_PARTS, totalParts)
         }
         val requestCode = 31 * eventId.hashCode() + 17 * attempt + 7 * partIndex + action.hashCode()
+        // Only the explicit, non-exported delivery receiver needs the modem's PDU extras.
+        val flags = when {
+            action != SmsStatusReceiver.ACTION_SMS_DELIVERED -> PendingIntent.FLAG_IMMUTABLE
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> PendingIntent.FLAG_MUTABLE
+            else -> 0
+        }
         return PendingIntent.getBroadcast(
             context,
             requestCode,
             intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or flags
         )
     }
 

@@ -22,8 +22,12 @@ data class TestSmsVerification(
     val state: TestSmsVerificationState,
     val contactId: Int,
     val eventId: String,
-    val message: String
-)
+    val message: String,
+    val verifiedContactIds: Set<Int> = emptySet()
+) {
+    val readinessState: TestSmsVerificationState
+        get() = if (verifiedContactIds.isNotEmpty()) TestSmsVerificationState.SUCCESS else state
+}
 
 data class MonitoringSnapshot(
     val desiredEnabled: Boolean,
@@ -92,6 +96,10 @@ class MonitoringStore(context: Context) {
     val dailyCheckInEnabled: Boolean
         get() = preferences.getBoolean(KEY_DAILY_CHECK_IN_ENABLED, false)
 
+    var dailyDirectOnly: Boolean
+        get() = preferences.getBoolean(KEY_DAILY_DIRECT_ONLY, false)
+        set(value) = preferences.edit { putBoolean(KEY_DAILY_DIRECT_ONLY, value) }
+
     val dailyCheckInHour: Int
         get() = preferences.getInt(KEY_DAILY_CHECK_IN_HOUR, DailyCheckInCalculator.DEFAULT_HOUR)
             .coerceIn(0, 23)
@@ -132,13 +140,35 @@ class MonitoringStore(context: Context) {
             val stateName = preferences.getString(KEY_TEST_SMS_STATE, null)
             val state = TestSmsVerificationState.entries.firstOrNull { it.name == stateName }
                 ?: TestSmsVerificationState.NOT_SENT
+            val contactId = preferences.getInt(KEY_TEST_SMS_CONTACT_ID, -1)
+            val verified = preferences.getStringSet(KEY_OTHER_VERIFIED_CONTACTS, emptySet()).orEmpty()
+                .mapNotNull { it.toIntOrNull() }.toMutableSet()
+            // Existing installations only persisted the most recent successful test.
+            if (state == TestSmsVerificationState.SUCCESS && contactId > 0) verified.add(contactId)
             TestSmsVerification(
                 state = state,
-                contactId = preferences.getInt(KEY_TEST_SMS_CONTACT_ID, -1),
+                contactId = contactId,
                 eventId = preferences.getString(KEY_TEST_SMS_EVENT_ID, "").orEmpty(),
-                message = preferences.getString(KEY_TEST_SMS_MESSAGE, "").orEmpty()
+                message = preferences.getString(KEY_TEST_SMS_MESSAGE, "").orEmpty(),
+                verifiedContactIds = verified
             )
         }
+
+    fun forgetTestContact(id: Int) = synchronized(ACTIVITY_LOCK) {
+        val current = testSmsVerification
+        preferences.edit {
+            if (current.contactId == id) clearCurrentTest()
+            putStringSet(KEY_OTHER_VERIFIED_CONTACTS,
+                (current.verifiedContactIds - id - current.contactId).map { it.toString() }.toSet())
+        }
+    }
+
+    private fun android.content.SharedPreferences.Editor.clearCurrentTest() {
+        putString(KEY_TEST_SMS_STATE, TestSmsVerificationState.NOT_SENT.name)
+        remove(KEY_TEST_SMS_CONTACT_ID)
+        remove(KEY_TEST_SMS_EVENT_ID)
+        remove(KEY_TEST_SMS_MESSAGE)
+    }
 
     var debugMonitorMinutes: Int
         get() = if (BuildConfig.DEBUG) preferences.getInt(KEY_DEBUG_MONITOR_MINUTES, 0) else 0
@@ -167,10 +197,8 @@ class MonitoringStore(context: Context) {
             putBoolean(KEY_DESIRED_ENABLED, false)
             putString(KEY_RUNTIME_STATE, MonitoringRuntimeState.STOPPED.name)
             putInt(KEY_SETUP_STEP, 0)
-            putString(KEY_TEST_SMS_STATE, TestSmsVerificationState.NOT_SENT.name)
-            remove(KEY_TEST_SMS_CONTACT_ID)
-            remove(KEY_TEST_SMS_EVENT_ID)
-            remove(KEY_TEST_SMS_MESSAGE)
+            clearCurrentTest()
+            remove(KEY_OTHER_VERIFIED_CONTACTS)
         }
     }
 
@@ -184,15 +212,15 @@ class MonitoringStore(context: Context) {
 
     fun invalidateTestSmsVerification() = synchronized(ACTIVITY_LOCK) {
         preferences.edit {
-            putString(KEY_TEST_SMS_STATE, TestSmsVerificationState.NOT_SENT.name)
-            remove(KEY_TEST_SMS_CONTACT_ID)
-            remove(KEY_TEST_SMS_EVENT_ID)
-            remove(KEY_TEST_SMS_MESSAGE)
+            clearCurrentTest()
+            remove(KEY_OTHER_VERIFIED_CONTACTS)
         }
     }
 
     fun markTestSmsPending(contactId: Int, eventId: String) = synchronized(ACTIVITY_LOCK) {
+        val others = testSmsVerification.verifiedContactIds - contactId
         preferences.edit {
+            putStringSet(KEY_OTHER_VERIFIED_CONTACTS, others.map { it.toString() }.toSet())
             putString(KEY_TEST_SMS_STATE, TestSmsVerificationState.PENDING.name)
             putInt(KEY_TEST_SMS_CONTACT_ID, contactId)
             putString(KEY_TEST_SMS_EVENT_ID, eventId)
@@ -300,7 +328,8 @@ class MonitoringStore(context: Context) {
                 activityAtMs <= preferences.getLong(KEY_LAST_ACTIVITY_MS, 0L)
             ) return@synchronized false
             val daily = dailyCheckInStatus(nowMs, elapsedRealtimeMs)
-            val confirmedDaily = daily.needsResponse && activityAtMs >= preferences.getLong(KEY_DAILY_ACTIVITY_THRESHOLD_MS, daily.dueAtMs) &&
+            val confirmedDaily = !dailyDirectOnly && daily.needsResponse &&
+                activityAtMs >= preferences.getLong(KEY_DAILY_ACTIVITY_THRESHOLD_MS, daily.dueAtMs) &&
                 confirmDailyCheckIn(nowMs, elapsedRealtimeMs = elapsedRealtimeMs) != null
             if (confirmedDaily) {
                 DailyCheckInScheduler(appContext).ensureScheduled(nowMs)
@@ -853,6 +882,7 @@ class MonitoringStore(context: Context) {
         private const val KEY_SETUP_STEP = "setup_step"
         private const val KEY_ONBOARDING_VERSION = "onboarding_version"
         private const val KEY_TEST_SMS_STATE = "test_sms_state"
+        private const val KEY_OTHER_VERIFIED_CONTACTS = "other_verified_contacts"
         private const val KEY_TEST_SMS_CONTACT_ID = "test_sms_contact_id"
         private const val KEY_TEST_SMS_EVENT_ID = "test_sms_event_id"
         private const val KEY_TEST_SMS_MESSAGE = "test_sms_message"
@@ -880,6 +910,7 @@ class MonitoringStore(context: Context) {
         private const val KEY_SMS_SUBSCRIPTION_ID = "sms_subscription_id"
         private const val KEY_DAILY_CHECK_IN_ENABLED = "daily_check_in_enabled"
         private const val KEY_DAILY_CHECK_IN_HOUR = "daily_check_in_hour"
+        private const val KEY_DAILY_DIRECT_ONLY = "daily_direct_only"
         private const val KEY_DAILY_NEXT_DUE_AT_MS = "daily_next_due_at_ms"
         private const val KEY_DAILY_PROMPTED_DUE_AT_MS = "daily_prompted_due_at_ms"
         private const val KEY_DAILY_ALERTED_DUE_AT_MS = "daily_alerted_due_at_ms"

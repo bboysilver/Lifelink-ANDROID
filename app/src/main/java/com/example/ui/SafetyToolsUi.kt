@@ -40,6 +40,8 @@ import com.example.data.FamilyFollowUpStatus
 import com.example.data.MonitoringRuntimeState
 import com.example.data.SafetyReviewItem
 import com.example.monitoring.SmsSetupState
+import com.example.monitoring.AlertSound
+import com.example.monitoring.SafetyNotificationCapability
 import com.example.monitoring.userMessage
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -133,10 +135,13 @@ internal fun SafetyDiagnosticsDialog(
     onDismiss: () -> Unit,
     onOpenFieldVisit: (() -> Unit)? = null,
     actualSmsObservation: SmsObservation? = null,
-    testSmsObservation: SmsObservation? = null
+    testSmsObservation: SmsObservation? = null,
+    confirmedCount: Int = 0,
+    contactCount: Int = 0
 ) {
     val context = LocalContext.current
     var settingsError by remember { mutableStateOf(false) }
+    var previewMessage by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("작동 상태 점검", fontWeight = FontWeight.Bold) },
@@ -153,6 +158,33 @@ internal fun SafetyDiagnosticsDialog(
                         else MaterialTheme.colorScheme.error
                 )
                 Text("이 점검은 기기 상태 확인이며 사용자의 안전을 보장하지 않습니다.")
+                DiagnosticLine("시험 문자 수신 · 직접 확인", when {
+                    contactCount == 0 -> "보호자 등록 필요"
+                    smsState !is SmsSetupState.Ready -> "문자 회선 확인 필요"
+                    else -> "현재 회선에서 보호자 ${contactCount}명 중 ${confirmedCount}명"
+                })
+                Text("긴급 연락처에서 보호자에게 직접 물어본 결과를 기록할 수 있습니다.")
+                DiagnosticLine("안전 경고음", when (report.environment.alertSound) {
+                    AlertSound.BLOCKED -> "알림 차단됨"
+                    AlertSound.SILENT -> "무음 또는 낮은 알림 중요도"
+                    AlertSound.CONFIGURED -> "알림 소리 설정됨 · 실제 소리를 확인하세요"
+                    AlertSound.UNKNOWN -> "시험 알림으로 직접 확인하세요"
+                })
+                Text("기기 음량과 방해 금지 설정에 따라 소리가 나지 않을 수 있습니다.")
+                OutlinedButton(onClick = {
+                    previewMessage = if (SafetyNotificationCapability.preview(context))
+                        "시험 알림을 요청했습니다. 소리가 들렸는지 확인하세요."
+                    else "알림을 표시할 수 없습니다. 기기 알림 설정을 확인해 주세요."
+                    onRefresh()
+                }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("알림 소리 시험 · 문자 발송 없음") }
+                if (previewMessage.isNotBlank()) Text(previewMessage)
+                TextButton(onClick = {
+                    try {
+                        context.startActivity(notificationSettingsIntent(context.packageName))
+                    } catch (_: ActivityNotFoundException) {
+                        previewMessage = "기기 설정에서 라이프링크 알림을 열어 주세요."
+                    }
+                }) { Text("기기 알림 설정 열기") }
                 DiagnosticLine(
                     "활동 감지 서비스",
                     when {

@@ -44,11 +44,13 @@ object EmergencyMessageBuilder {
     fun buildDailyCheckInMissed(
         deviceAlias: String,
         dueAtMs: Long = 0L,
-        lastActivityMs: Long = 0L
+        lastActivityMs: Long = 0L,
+        directOnly: Boolean = false
     ): String =
         "[라이프링크 안부 확인]\n" +
-            "$deviceAlias 님의 안부 확인 기간에 유효한 활동이나 응답이 확인되지 않았습니다.\n" +
-            "발송 사유: 안부 요청 후 2시간 동안 유효 활동·응답 없음\n" +
+            (if (directOnly) "$deviceAlias 님이 안부 요청 후 2시간 동안 직접 응답하지 않았습니다. 휴대전화 활동은 응답으로 처리하지 않는 설정입니다.\n"
+             else "$deviceAlias 님의 안부 확인 기간에 유효한 활동이나 응답이 확인되지 않았습니다.\n" +
+                 "발송 사유: 안부 요청 후 2시간 동안 유효 활동·응답 없음\n") +
             "안부 확인 기준 시각: ${formatTime(dueAtMs)}\n" +
             "마지막 감지 활동: ${formatTime(lastActivityMs)}\n" +
             "위치 정보는 수집하지 않습니다. 직접 연락해 안전을 확인해 주세요.\n" + RESPONSE_GUIDANCE

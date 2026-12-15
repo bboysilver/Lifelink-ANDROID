@@ -57,6 +57,7 @@ class SafetyPermissionsUiTest {
                     activityGranted = permissions.activity,
                     notificationGranted = permissions.notification,
                     onRefreshDevice = {}, onSelectSmsLine = {}, onAddContact = { _, _ -> },
+                    onDeleteContact = {},
                     onRequestSms = {
                         shadowOf(context).grantPermissions(Manifest.permission.SEND_SMS)
                         permissions = SafetyPermissions.read(context)

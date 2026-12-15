@@ -49,7 +49,7 @@ internal class InactivityDeadlineTask(
         if (snapshot.remainingSeconds in 1..DeadlineCalculator.PRE_ALERT_SECONDS &&
             store.markPreAlert(deadlineMs, eventMs) { showPreAlert(deadlineMs, eventMs) }
         ) {
-            repository.insertLog("ALERT_WARNING", "설정된 안심 시간 종료 30분 전 사전 알림을 표시했습니다.")
+            repository.insertLog("ALERT_WARNING", "사전 알림 표시 · ${deadlineNotice(deadlineMs, nowMs)}")
         }
         if (snapshot.remainingSeconds == 0L) {
             val battery = appContext.getSystemService(BatteryManager::class.java)
@@ -112,9 +112,10 @@ internal class InactivityDeadlineTask(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return notify(
-            builder("안전 확인이 필요합니다", "30분 안에 활동이 감지되거나 '무사합니다'를 누르면 자동 취소됩니다.")
+            builder("안전 확인이 필요합니다", "${deadlineNotice(deadlineMs)} · 활동이 감지되거나 '무사합니다'를 누르면 취소됩니다.")
+                .setWhen(deadlineMs).setUsesChronometer(true).setChronometerCountDown(true)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
-                .addAction(0, "무사합니다", safeIntent),
+                .addAction(confirmedAction("무사합니다", safeIntent)),
             PRE_ALERT_NOTIFICATION_ID
         )
     }

@@ -33,6 +33,8 @@ class AppDatabaseMigrationTest {
                         db.execSQL("INSERT INTO event_logs VALUES (1, 1500, 'SMS_SENT', 'sent', '')")
                         db.execSQL("INSERT INTO safety_incidents VALUES ('sos:1000', 'sos', 1000, '사용자', '원래 문자', NULL, 1, 1001, NULL)")
                         db.execSQL("INSERT INTO safety_recipients VALUES ('sos:1000:1', 'sos:1000', 1, '보호자', '01012345678', 1, 'QUEUED', 1002)")
+                        db.execSQL("INSERT INTO safety_recipients VALUES ('sos:1000:2', 'sos:1000', 2, 'old', '01000000000', 1, 'DELIVERED', 1002)")
+                        db.execSQL("INSERT INTO event_logs VALUES (2, 1501, 'SMS_DELIVERED', 'legacy', '')")
                     }
                     override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
                 }
@@ -41,7 +43,7 @@ class AppDatabaseMigrationTest {
         helper.writableDatabase
         helper.close()
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_2_3).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4).allowMainThreadQueries().build()
         try {
             val repository = LifeLinkRepository(migrated)
             assertEquals(1, migrated.contactDao().getContactCount())
@@ -50,7 +52,10 @@ class AppDatabaseMigrationTest {
             assertEquals(FollowUpSaveResult.SAVED, repository.recordFamilyFollowUp("sos:1000", FamilyFollowUpStatus.CONFIRMED_SAFE, 2000L))
             val incident = SafetyIncidentRepository(migrated).get("sos:1000")!!
             assertEquals("원래 문자", incident.incident.message)
-            assertEquals("QUEUED", incident.recipients.single().dispatchState)
+            assertEquals("QUEUED", incident.recipients.first().dispatchState)
+            assertEquals("SENT", incident.recipients.last().dispatchState)
+            assertEquals("", incident.recipients.last().phoneNumber)
+            assertEquals("SMS_DELIVERY_UNCONFIRMED", repository.allLogs.first().single { it.id == 2 }.type)
             assertEquals("CONFIRMED_SAFE", repository.recentSafetyReviews.first().single().followUpStatus)
         } finally {
             migrated.close()
@@ -103,7 +108,7 @@ class AppDatabaseMigrationTest {
         helper.close()
 
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, databaseName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
             .allowMainThreadQueries()
             .build()
         try {

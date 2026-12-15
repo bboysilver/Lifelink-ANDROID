@@ -238,7 +238,8 @@ internal class DailyCheckInTask(
                 occurredAtMs = dueAtMs,
                 deviceAlias = store.deviceAlias,
                 message = EmergencyMessageBuilder.buildDailyCheckInMissed(
-                    store.deviceAlias, dueAtMs, store.snapshot(nowMs).lastActivityMs
+                    store.deviceAlias, dueAtMs, store.snapshot(nowMs).lastActivityMs,
+                    directOnly = store.dailyDirectOnly
                 ),
                 batteryPercent = null,
                 subscriptionId = smsSetup.line.subscriptionId,
@@ -251,7 +252,7 @@ internal class DailyCheckInTask(
             return blocked(dueAtMs, nowMs, "안부 미응답 문자 수신자 기록이 없습니다.")
         }
 
-        val sender = EmergencySmsSender(appContext)
+        val sender = EmergencySmsSender(appContext, repository = repository)
         if (!isCurrentOverdue(dueAtMs, nowMs, elapsedRealtimeMs)) {
             incidents.completeAndRedact(incidentId, nowMs)
             repository.insertLog("SMS_CANCELLED", "응답 또는 설정 변경으로 안부 미응답 문자의 추가 발송을 취소했습니다.")
@@ -276,7 +277,7 @@ internal class DailyCheckInTask(
                     queuedAny = true
                     repository.insertLog(
                         "SMS_QUEUED",
-                        "${recipient.name} 보호자 안부 미응답 문자 결과를 기다리고 있습니다."
+                        "보호자 안부 미응답 문자 결과를 기다리고 있습니다."
                     )
                 }
             } catch (error: CancellationException) {
@@ -284,8 +285,8 @@ internal class DailyCheckInTask(
             } catch (error: Exception) {
                 repository.insertLog(
                     "SMS_FAILED",
-                    "${recipient.name} 보호자 안부 미응답 문자 요청에 실패했습니다.",
-                    error.message ?: "알 수 없는 오류"
+                    "보호자 안부 미응답 문자 요청에 실패했습니다.",
+                    error.javaClass.simpleName
                 )
             }
             incidents.recordStatus(recipient.eventId, sender.status(recipient.eventId, nowMs))
@@ -354,13 +355,18 @@ internal class DailyCheckInTask(
                 .putExtra(DailyCheckInReceiver.EXTRA_DUE_AT, dueAtMs),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val instruction = if (store.dailyDirectOnly) "꼭 ‘괜찮아요’를 눌러 주세요."
+            else "‘괜찮아요’를 누르거나 활동이 감지되면 완료됩니다."
+        val notice = "${deadlineNotice(store.dailyResponseDeadlineAtMs)} · $instruction"
         val notification = NotificationCompat.Builder(
             appContext,
             SafetyNotificationCapability.ALERT_CHANNEL_ID
         )
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("오늘도 괜찮으신가요?")
-            .setContentText("2시간 안에 괜찮아요를 눌러 주세요. 감지된 활동으로도 자동 완료됩니다.")
+            .setContentText(notice)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(notice))
+            .setWhen(store.dailyResponseDeadlineAtMs).setUsesChronometer(true).setChronometerCountDown(true)
             .setContentIntent(launchAppIntent())
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
@@ -370,7 +376,7 @@ internal class DailyCheckInTask(
             .setNumber(0)
             .setSilent(silent)
             .setAutoCancel(false)
-            .addAction(0, "괜찮아요", safeIntent)
+            .addAction(confirmedAction("괜찮아요", safeIntent))
             .build()
         notifyIfAllowed(DAILY_NOTIFICATION_ID, notification)
     }
@@ -415,7 +421,7 @@ internal class DailyCheckInTask(
     }
 
     companion object {
-        private const val ALERT_NOTIFICATION_ID = 1002
+        private const val ALERT_NOTIFICATION_ID = 1008
         internal const val DAILY_NOTIFICATION_ID = 1003
         private const val BLOCKED_RETRY_MS = 30 * 60 * 1_000L
     }

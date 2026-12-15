@@ -3,6 +3,8 @@ package com.example.data
 import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class LifeLinkRepository(private val db: AppDatabase) {
@@ -15,6 +17,7 @@ class LifeLinkRepository(private val db: AppDatabase) {
 
     // Preferences / Settings Keys
     companion object {
+        private val recipientLock = Mutex()
         const val KEY_MONITOR_HOURS = "monitor_hours"
         const val KEY_SETUP_COMPLETED = "setup_completed"
     }
@@ -33,18 +36,30 @@ class LifeLinkRepository(private val db: AppDatabase) {
     suspend fun insertContact(contact: Contact) = withContext(Dispatchers.IO) {
         val result = db.contactDao().insertContactIfAllowed(contact)
         if (result == ContactInsertResult.ADDED) {
-            insertLog("SAFETY_INIT", "보호자 긴급 연락처를 등록했습니다", "${contact.name} (${maskPhone(contact.phoneNumber)})")
+            insertLog("SAFETY_INIT", "보호자 긴급 연락처를 등록했습니다.")
         }
         result
     }
 
     suspend fun deleteContact(contact: Contact, requireRemainingContact: Boolean) = withContext(Dispatchers.IO) {
-        val deleted = db.contactDao().deleteContactIfAllowed(contact, requireRemainingContact)
+        val deleted = recipientLock.withLock {
+            db.contactDao().deleteContactIfAllowed(contact, requireRemainingContact)
+        }
         if (deleted) {
-            insertLog("SAFETY_INIT", "보호자 연락처를 삭제했습니다", "${contact.name} (${maskPhone(contact.phoneNumber)})")
+            insertLog("SAFETY_INIT", "보호자 연락처를 삭제하고 해당 번호의 추가 문자 요청을 중단했습니다.")
         }
         deleted
     }
+
+    // Serialize the final modem handoff with deletion, including stale worker snapshots.
+    internal suspend fun <T : Any> withRegisteredContact(contact: Contact, send: () -> T): T? =
+        recipientLock.withLock {
+            val current = db.contactDao().getContact(contact.id)
+            if (current == null || current.phoneNumber != contact.phoneNumber) {
+                if (current == null) db.contactDao().forgetRecipient(contact.id)
+                null
+            } else send()
+        }
 
     suspend fun getContactCount(): Int = withContext(Dispatchers.IO) {
         db.contactDao().getContactCount()
@@ -95,8 +110,4 @@ class LifeLinkRepository(private val db: AppDatabase) {
         }
     }
 
-    private fun maskPhone(phoneNumber: String): String {
-        val digits = phoneNumber.filter(Char::isDigit)
-        return if (digits.length >= 4) "****${digits.takeLast(4)}" else "****"
-    }
 }

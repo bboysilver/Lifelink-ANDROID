@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import com.example.data.MonitoringRuntimeState
 import com.example.data.MonitoringSnapshot
 import com.example.data.MonitoringStore
+import com.example.monitoring.AlertSound
 import com.example.monitoring.SafetyNotificationCapability
 
 enum class BatteryPolicy { UNRESTRICTED, OPTIMIZED, RESTRICTED, UNKNOWN }
@@ -25,7 +26,8 @@ data class DiagnosticEnvironment(
     val hasActivitySensor: Boolean,
     val batteryPolicy: BatteryPolicy,
     val airplaneModeEnabled: Boolean = false,
-    val activitySensorSummary: String = "지원 정보 확인 필요"
+    val activitySensorSummary: String = "지원 정보 확인 필요",
+    val alertSound: AlertSound = AlertSound.UNKNOWN
 ) {
     val permissionsGranted: Boolean
         get() = smsGranted && phoneGranted && activityGranted && notificationsGranted
@@ -77,6 +79,7 @@ internal object SafetyDiagnosticsReader {
             activityGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
                 granted(Manifest.permission.ACTIVITY_RECOGNITION),
             notificationsGranted = SafetyNotificationCapability.canPost(context),
+            alertSound = SafetyNotificationCapability.alertSound(context),
             hasActivitySensor = sensorNames.isNotEmpty(),
             activitySensorSummary = sensorNames.joinToString(" · ").ifBlank { "지원 센서 없음" },
             airplaneModeEnabled = Settings.Global.getInt(

@@ -59,6 +59,17 @@ class InactivityDeadlineTest {
     fun tearDown() { db.close() }
 
     @Test
+    fun lateWarningUsesActualDeadline() = runBlocking {
+        val deadline = store.deadlineMs
+        task.run(deadline, deadline - 90_000, deadline - now - 90_000)
+        val text = context.getSystemService(NotificationManager::class.java).activeNotifications
+            .single { it.id == InactivityDeadlineTask.PRE_ALERT_NOTIFICATION_ID }
+            .notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+        assertFalse(text.contains("30분"))
+        assertTrue(text.contains(java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA).format(java.util.Date(deadline))))
+    }
+
+    @Test
     fun serviceAndAlarmShareOnePreAlertAndThenScheduleTheDeadline() = runBlocking {
         val scheduler = InactivityDeadlineScheduler(context)
         scheduler.ensureScheduled(now)

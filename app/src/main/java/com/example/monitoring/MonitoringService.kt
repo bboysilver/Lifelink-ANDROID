@@ -459,7 +459,7 @@ class MonitoringService : Service() {
         const val ACTION_CANCEL_SOS = "com.bboysilver.lifelink.action.CANCEL_SOS"
         const val EXTRA_REASON = "reason"
         private const val MONITORING_NOTIFICATION_ID = 1001
-        private const val ALERT_NOTIFICATION_ID = 1002
+        private const val ALERT_NOTIFICATION_ID = 1009
         private const val DAILY_NOTIFICATION_ID = 1003
         private const val CHECK_INTERVAL_MS = 15_000L
         private const val MAINTENANCE_INTERVAL_MS = 24 * 60 * 60 * 1_000L

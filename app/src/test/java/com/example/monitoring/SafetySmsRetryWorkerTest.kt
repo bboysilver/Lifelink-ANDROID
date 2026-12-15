@@ -124,6 +124,31 @@ class SafetySmsRetryWorkerTest {
     }
 
     @Test
+    @Config(sdk = [28])
+    fun removedContactCannotBeRetriedOrRedirectedAndRemainingContactIsPreserved() = runBlocking {
+        val db = AppDatabase.getDatabase(context)
+        val repo = com.example.data.LifeLinkRepository(db)
+        val incidents = SafetyIncidentRepository(db)
+        val first = Contact(1, "first", "01000000000")
+        val second = Contact(2, "second", "01000000001")
+        repo.insertContact(first)
+        repo.insertContact(second)
+        incidents.getOrCreate("sos:5000", "sos", 5000L, "test", "help", null, 1, listOf(first, second))
+        val id = "sos:5000:2"
+        val dispatch = SmsDispatchStore(context)
+        val attempt = dispatch.beginAttempt(id, 1)!!
+        dispatch.markQueueFailure(id, attempt, 4)
+        assertTrue(repo.deleteContact(second, true))
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(6))
+        org.robolectric.Shadows.shadowOf(context).grantPermissions(android.Manifest.permission.SEND_SMS)
+        assertNull(SafetySmsRetryTask(context).run(id))
+        assertEquals(1, dispatch.status(id).attempt)
+        assertEquals("", incidents.recipient(id)?.phoneNumber)
+        assertEquals(first.phoneNumber, incidents.recipient("sos:5000:1")?.phoneNumber)
+        assertNull(incidents.get("sos:5000")?.incident?.completedAtMs)
+    }
+
+    @Test
     fun recoveryWorkerExecutesAndReschedulesAPendingImmutableIncident() = runBlocking {
         SafetyIncidentRepository(AppDatabase.getDatabase(context)).getOrCreate(
             incidentId = "sos:5000",

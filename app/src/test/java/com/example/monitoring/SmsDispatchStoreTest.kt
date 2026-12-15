@@ -26,6 +26,42 @@ class SmsDispatchStoreTest {
     }
 
     @Test
+    fun manualReceiptRequiresLatestSentTestForThisContactAndLine() {
+        fun start(at: Long, id: Int): String {
+            val event = EmergencySmsSender.testEventId(at, id)
+            store.beginAttempt(event, 1, SmsRetryPolicy.ONE_SHOT, at, subscriptionId = 7)
+            return event
+        }
+        fun sent(event: String) {
+            store.recordCallback(SmsCallbackStage.SENT, event, 1, 0, 1, Activity.RESULT_OK, 3000L)
+        }
+        val first = start(1000, 1)
+        val other = start(1100, 2)
+        assertEquals(false, store.setReceipt(1, 7, first, true, 2000))
+        sent(first)
+        sent(other)
+        assertNull(store.testReceipt(1, 8, 3100))
+        assertEquals(false, store.setReceipt(2, 7, first, true, 3200))
+        assertEquals(true, store.setReceipt(1, 7, first, true, 3300))
+        assertEquals(3300L, store.testReceipt(1, 7, 3400)?.confirmedAtMs)
+        assertNull(store.testReceipt(2, 7, 3400)!!.confirmedAtMs)
+        assertEquals(true, store.setReceipt(2, 7, other, true, 3500))
+        val next = start(4000, 1)
+        assertNull(store.testReceipt(1, 7, 4100))
+        sent(next)
+        assertEquals(false, store.setReceipt(1, 7, first, true, 4200))
+        assertNull(store.testReceipt(1, 7, 4300)!!.confirmedAtMs)
+        store.forgetTest(1)
+        assertNull(store.testReceipt(1, 7, 4500))
+        assertEquals(3500L, store.testReceipt(2, 7, 4600)?.confirmedAtMs)
+        assertNull(store.testReceipt(2, 7, SmsDispatchStore.RETENTION_MS + 5000))
+        assertEquals(true, store.setReceipt(2, 7, other, false, 4700))
+        assertNull(store.testReceipt(2, 7, 4800)!!.confirmedAtMs)
+        store.clearResolved()
+        assertNull(store.testReceipt(2, 7, 4900))
+    }
+
+    @Test
     fun multipartSmsIsSentOnlyAfterEveryPartSucceeds() {
         val attempt = store.beginAttempt(EVENT_ID, totalParts = 2, nowMs = 1_000L)!!
 
@@ -106,6 +142,20 @@ class SmsDispatchStoreTest {
         }
 
         assertEquals(SmsDispatchState.FAILED_FINAL, store.status(EVENT_ID).state)
+    }
+
+    @Test
+    fun failedReportSurvivesOutOfOrderMultipartCallbacksWithoutResending() {
+        val attempt = store.beginAttempt(EVENT_ID, 2, nowMs = 1_000L)!!
+        store.recordCallback(SmsCallbackStage.DELIVERED, EVENT_ID, attempt, 0, 2,
+            SmsStatusReceiver.RESULT_DELIVERY_FAILED, 1100)
+        store.recordCallback(SmsCallbackStage.DELIVERED, EVENT_ID, attempt, 1, 2,
+            SmsStatusReceiver.RESULT_UNCONFIRMED, 1200)
+        for (part in 0..1) store.recordCallback(SmsCallbackStage.SENT, EVENT_ID, attempt,
+            part, 2, Activity.RESULT_OK, 1300L + part)
+        assertEquals(SmsStatusReceiver.RESULT_DELIVERY_FAILED, store.status(EVENT_ID).lastResultCode)
+        assertEquals(SmsDispatchState.SENT, store.status(EVENT_ID).state)
+        assertNull(store.beginAttempt(EVENT_ID, 2, nowMs = 500_000L))
     }
 
     @Test

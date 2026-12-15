@@ -34,6 +34,25 @@ import org.robolectric.annotation.Config
 class SafetyToolsUiTest {
     @get:Rule val composeRule = createComposeRule()
 
+    @Test fun recordingContactReceiptNeedsASeparateConfirmationAndNeverRequestsSms() {
+        var requested = false
+        var recorded = false
+        composeRule.setContent {
+            MaterialTheme {
+                ContactItem(com.example.data.Contact(1, "가족", "01012345678"),
+                    com.example.monitoring.TestReceipt("test:1:1", null),
+                    onReceipt = { event, confirmed -> recorded = event == "test:1:1" && confirmed },
+                    onTest = { requested = true }, onDelete = {})
+            }
+        }
+        composeRule.onNodeWithText("시험 문자 수신 확인 기록").performClick()
+        composeRule.onNodeWithText("취소").performClick()
+        composeRule.runOnIdle { assertTrue(!requested && !recorded) }
+        composeRule.onNodeWithText("시험 문자 수신 확인 기록").performClick()
+        composeRule.onNodeWithText("확인했어요").performClick()
+        composeRule.runOnIdle { assertTrue(recorded && !requested) }
+    }
+
     @Test fun caregiverGuideIsOptionalAndCanCloseAtLargeText() {
         var closed = false
         composeRule.setContent {

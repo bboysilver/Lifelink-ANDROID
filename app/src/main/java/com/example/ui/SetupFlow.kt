@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
@@ -62,14 +63,23 @@ internal enum class OnboardingPage {
     MONITORING
 }
 
-private const val GUARDIAN_PHONE_DIGITS = 11
+private val domesticMobile = Regex("010[0-9]{8}")
+private val koreanMobile = Regex("\\+8210[0-9]{8}")
+private val internationalPhone = Regex("\\+[1-9][0-9]{7,14}")
 
-internal fun guardianPhoneDigits(input: String): String =
-    input.filter(Char::isDigit).take(GUARDIAN_PHONE_DIGITS)
+internal fun guardianPhoneDigits(input: String): String {
+    val compact = input.filterNot { it == '-' || it.isWhitespace() }
+    return when {
+        koreanMobile.matches(compact) -> "0" + compact.drop(3)
+        compact.removePrefix("+").all { it in '0'..'9' } -> compact
+        else -> input
+    }
+}
 
 internal fun formatGuardianPhone(input: String): String {
     val digits = guardianPhoneDigits(input)
     return when {
+        !digits.startsWith("010") || digits.length > 11 || !digits.all(Char::isDigit) -> digits
         digits.length <= 3 -> digits
         digits.length <= 7 -> "${digits.take(3)}-${digits.drop(3)}"
         else -> "${digits.take(3)}-${digits.substring(3, 7)}-${digits.drop(7)}"
@@ -78,6 +88,9 @@ internal fun formatGuardianPhone(input: String): String {
 
 internal object GuardianPhoneVisualTransformation : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
+        if (!text.text.startsWith("010") || text.length > 11 || !text.text.all { it in '0'..'9' }) {
+            return TransformedText(text, OffsetMapping.Identity)
+        }
         val formatted = formatGuardianPhone(text.text)
         val offsetMapping = object : OffsetMapping {
             override fun originalToTransformed(offset: Int): Int =
@@ -90,8 +103,8 @@ internal object GuardianPhoneVisualTransformation : VisualTransformation {
     }
 }
 
-private fun isCompleteGuardianPhone(input: String): Boolean =
-    input.count(Char::isDigit) == GUARDIAN_PHONE_DIGITS
+internal fun isCompleteGuardianPhone(input: String): Boolean =
+    domesticMobile.matches(input) || (!input.startsWith("+82") && internationalPhone.matches(input))
 
 internal fun SetupStep.onboardingPage(): OnboardingPage = when (this) {
     SetupStep.DEVICE,
@@ -156,6 +169,7 @@ internal fun SetupWizardDialog(
     onRefreshDevice: () -> Unit,
     onSelectSmsLine: (Int) -> Unit,
     onAddContact: (String, String) -> Unit,
+    onDeleteContact: (Contact) -> Unit,
     onRequestSms: () -> Unit,
     onRequestPhone: () -> Unit,
     onRequestActivity: () -> Unit,
@@ -170,6 +184,18 @@ internal fun SetupWizardDialog(
     val uriHandler = LocalUriHandler.current
     var consented by rememberSaveable { mutableStateOf(page != OnboardingPage.GUIDE) }
     var contactName by rememberSaveable { mutableStateOf("") }
+    var deletingContact by remember { mutableStateOf<Contact?>(null) }
+    deletingContact?.let { contact ->
+        AlertDialog(
+            onDismissRequest = { deletingContact = null },
+            title = { Text("${contact.name} 보호자를 삭제하고 다시 입력할까요?") },
+            text = { Text("이 번호로 새 문자를 요청하지 않습니다. 통신사에 접수한 문자는 취소할 수 없습니다.") },
+            confirmButton = {
+                TextButton(onClick = { deletingContact = null; onDeleteContact(contact) }) { Text("삭제") }
+            },
+            dismissButton = { TextButton(onClick = { deletingContact = null }) { Text("취소") } }
+        )
+    }
     var contactPhone by rememberSaveable { mutableStateOf("") }
     val permissionsReady = smsGranted && phoneGranted && activityGranted && notificationGranted
     val smsReady = smsSetupState is SmsSetupState.Ready
@@ -207,7 +233,7 @@ internal fun SetupWizardDialog(
                         Text("설정 시간 동안 유효한 활동이 없으면 등록한 보호자에게 SMS를 보냅니다.")
                         Text("같은 무활동 경고는 반복하지 않습니다. 새 활동이 확인되면 설정 시간을 다시 계산합니다. 실패 재시도는 별도입니다.")
                         Text("119 신고나 의료기기를 대신하지 않으며, 전원 꺼짐·강제 종료·통신 장애에서는 작동하지 않을 수 있습니다.")
-                        Text("위치는 수집하지 않습니다. 연락처, 활동 확인 시각과 문자 결과는 이 기기에만 저장됩니다.")
+                        Text("위치는 수집하지 않습니다. 연락처, 활동 확인 시각과 문자 결과는 기기에 저장합니다. 발송한 문자는 기기의 문자 앱에도 남을 수 있습니다.")
                         Text("사용자 이름·발송 사유·마지막 감지 활동·예정 마감·점검·요청 시각·배터리 상태는 등록한 보호자에게 문자로 전송되며, 통신 요금제에 따라 문자 요금이 발생할 수 있습니다.")
                         TextButton(onClick = { uriHandler.openUri(PRIVACY_POLICY_URL) }) {
                             Text("개인정보처리방침 읽기")
@@ -238,7 +264,7 @@ internal fun SetupWizardDialog(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                 visualTransformation = GuardianPhoneVisualTransformation,
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
@@ -254,12 +280,13 @@ internal fun SetupWizardDialog(
                                 enabled = contactName.isNotBlank() && isCompleteGuardianPhone(contactPhone),
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("보호자 1명 등록") }
-                            Text("전화번호는 숫자 11자리로 입력해 주세요.")
+                            Text("국내 휴대전화는 010 또는 +82 10, 해외 번호는 +와 국가번호로 시작해 주세요.")
                         } else {
                             Text(
                                 "등록 완료: ${onboardingContact.name} · " +
                                     formatGuardianPhone(onboardingContact.phoneNumber)
                             )
+                            TextButton(onClick = { deletingContact = onboardingContact }) { Text("삭제 후 다시 입력") }
                         }
 
                         Spacer(Modifier.height(4.dp))
@@ -284,7 +311,7 @@ internal fun SetupWizardDialog(
                         }
 
                         Spacer(Modifier.height(4.dp))
-                        Text("모니터링을 켜기 전에 보호자에게 실제 시험 문자 1건을 보냅니다.")
+                        Text("모니터링을 켜기 전에 번호와 보호자 동의를 확인하세요. 아래 버튼을 누르면 실제 시험 문자를 보냅니다. 긴 문자는 여러 건으로 과금될 수 있습니다.")
                         Text("시험 문자는 자동 재시도하지 않으며 60초 동안 다시 보낼 수 없습니다.")
                         onboardingContact?.let { contact ->
                             OutlinedButton(

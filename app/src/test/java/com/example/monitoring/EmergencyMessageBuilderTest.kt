@@ -5,6 +5,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EmergencyMessageBuilderTest {
+    @Test fun directCheckInMissDoesNotClaimInactivity() {
+        val body = EmergencyMessageBuilder.buildDailyCheckInMissed("사용자", directOnly = true)
+        assertTrue(body.contains("직접 응답"))
+        assertFalse(body.contains("유효 활동"))
+        assertFalse(body.contains("활동이나 응답"))
+    }
+
     @Test fun onTimeCheckWithInterruptedMonitoringExplainsMissingCoverage() {
         val deadline = 1_700_000_000_000L
         val message = EmergencyMessageBuilder.build("사용자", 72, deadline - 6 * 3_600_000L, 6,
