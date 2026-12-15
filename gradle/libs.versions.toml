@@ -6,9 +6,15 @@ coreKtx = "1.19.1"
 junit = "4.13.2"
 androidxJunit = "1.3.0"
 espresso = "3.7.0"
+# Keep the lifecycle runtime used in 2.4.0 check-in and service recovery tests.
+#noinspection GradleDependency
 lifecycle = "2.11.0"
 activityCompose = "1.13.0"
+# Evaluate Kotlin 2.5 with the Android Gradle plugin and KSP after this release.
+#noinspection NewerVersionAvailable
 kotlin = "2.4.21"
+# Preserve the Compose baseline used for the 2.4.0 accessibility and UI checks.
+#noinspection GradleDependency
 composeBom = "2026.09.00"
 ksp = "2.3.12"
 room = "2.8.5"
