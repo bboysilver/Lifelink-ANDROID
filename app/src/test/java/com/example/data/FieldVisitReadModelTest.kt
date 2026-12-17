@@ -33,6 +33,28 @@ class FieldVisitReadModelTest {
 
     @After fun tearDown() = db.close()
 
+    @Test fun historyCanReachPastTheOldTwentyAndHundredRowLimits() = runBlocking {
+        for (id in 1L..22L) create(id, "SENT", id)
+        for (id in 1L..103L) db.eventLogDao().insertLog(EventLog(timestamp = id, type = "CHECK", message = "test"))
+        assertEquals(22, db.safetyIncidentDao().getRecentReviews().first().size)
+        assertEquals(103, db.eventLogDao().getAllEventLogs().first().size)
+        assertEquals(20, repository.recentSafetyReviews.first().size)
+        assertEquals((103L downTo 54L).toList(), repository.eventHistory(0, 50).first().map { it.timestamp })
+        assertEquals(103, repository.eventHistory(0, 150).first().size)
+    }
+
+    @Test fun ninetyDaysExcludesExpiredRowsWithoutRemovingPendingWork() = runBlocking {
+        val now = 1_800_000_000_000L
+        val cutoff = now - SmsDispatchStore.RETENTION_MS
+        for (id in listOf(cutoff - 1, cutoff, cutoff + 1, now)) {
+            create(id, "QUEUED", id)
+            db.eventLogDao().insertLog(EventLog(timestamp = id, type = "CHECK", message = "test"))
+        }
+        assertEquals(listOf(now, cutoff + 1), repository.familyHistory(cutoff).first().map { it.occurredAtMs })
+        assertEquals(listOf(now, cutoff + 1), repository.eventHistory(cutoff, 50).first().map { it.timestamp })
+        assertEquals(4, incidents.pendingRecipients().size)
+    }
+
     private suspend fun create(id: Long, state: String, updatedAt: Long) {
         incidents.getOrCreate("emergency:$id", "emergency", id, "private alias", "private message", null, 1,
             listOf(Contact(id = 1, name = "private guardian", phoneNumber = "01012345678")), nowMs = id)

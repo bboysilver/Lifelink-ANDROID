@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.os.Build
+import android.os.BatteryManager
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -27,8 +28,16 @@ data class DiagnosticEnvironment(
     val batteryPolicy: BatteryPolicy,
     val airplaneModeEnabled: Boolean = false,
     val activitySensorSummary: String = "지원 정보 확인 필요",
-    val alertSound: AlertSound = AlertSound.UNKNOWN
+    val alertSound: AlertSound = AlertSound.UNKNOWN,
+    val batteryPercent: Int? = null
 ) {
+    val batteryLabel: String
+        get() = when (batteryPercent) {
+            in 0..20 -> "$batteryPercent% · 충전이 필요합니다"
+            in 21..100 -> "$batteryPercent%"
+            else -> "잔량 미확인"
+        }
+
     val permissionsGranted: Boolean
         get() = smsGranted && phoneGranted && activityGranted && notificationsGranted
 }
@@ -74,6 +83,8 @@ internal object SafetyDiagnosticsReader {
         val backgroundRestricted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
             context.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true
         return DiagnosticEnvironment(
+            batteryPercent = context.getSystemService(BatteryManager::class.java)
+                ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 },
             smsGranted = granted(Manifest.permission.SEND_SMS),
             phoneGranted = granted(Manifest.permission.READ_PHONE_STATE),
             activityGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||

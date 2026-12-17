@@ -24,7 +24,6 @@ import com.example.data.LifeLinkRepository
 import com.example.data.MonitoringStore
 import com.example.data.SafetyIncidentRepository
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
 
 class DailyCheckInWorker(
@@ -203,7 +202,7 @@ internal class DailyCheckInTask(
         val incidentId = "${SafetySmsEventType.DAILY.wireName}:$dueAtMs"
         val existingSnapshot = incidents.get(incidentId)
         val contactsForNewIncident = if (existingSnapshot == null) {
-            repository.allContacts.first().take(3)
+            repository.recipientsForNewIncident()
         } else {
             emptyList()
         }

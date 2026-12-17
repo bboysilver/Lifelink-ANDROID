@@ -61,6 +61,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -87,6 +89,7 @@ import com.example.BuildConfig
 import com.example.data.Contact
 import com.example.data.EventLog
 import com.example.data.FamilyFollowUpStatus
+import com.example.data.MAX_GUARDIANS
 import com.example.data.SafetyReviewItem
 import com.example.data.MonitoringRuntimeState
 import com.example.monitoring.SmsSetupIssue
@@ -95,6 +98,8 @@ import com.example.monitoring.userMessage
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.delay
 
 @Composable
 fun LifeLinkApp(viewModel: LifeLinkViewModel) {
@@ -529,6 +534,13 @@ internal fun DashboardTab(
         }
 
         item {
+            FamilyMessageButton {
+                viewModel.refreshSmsSetup()
+                familyDeviceSummary(viewModel.diagnostics.value, viewModel.smsSetupState.value)
+            }
+        }
+
+        item {
             SafetyToolsCard(
                 simpleHome = simpleHome,
                 onSimpleHomeChanged = viewModel::updateSimpleHome,
@@ -715,8 +727,8 @@ private fun ContactsTab(viewModel: LifeLinkViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("긴급 연락처", fontSize = 24.sp, fontWeight = FontWeight.Black)
-            Text("최대 3명에게 사용자가 선택한 SMS SIM으로 긴급 문자를 보냅니다.")
+            Text("긴급 연락처 · ${contacts.size}/${MAX_GUARDIANS}명", fontSize = 24.sp, fontWeight = FontWeight.Black)
+            Text("보호자를 최대 ${MAX_GUARDIANS}명까지 무료로 등록할 수 있습니다. 긴급 문자는 선택한 SIM으로 모든 보호자에게 보내며 인원과 문자 길이에 따라 통신사 요금이 발생할 수 있습니다.")
             Text("시험 문자가 도착했는지 보호자와 통화한 뒤 기록할 수 있습니다. 회선을 바꾸거나 다시 시험하면 해당 확인 기록이 초기화됩니다.")
         }
         item {
@@ -734,7 +746,7 @@ private fun ContactsTab(viewModel: LifeLinkViewModel) {
             }
         }
 
-        item {
+        if (contacts.size < MAX_GUARDIANS) item {
             OutlinedTextField(
                 value = name,
                 onValueChange = { if (it.length <= 30) name = it },
@@ -758,12 +770,10 @@ private fun ContactsTab(viewModel: LifeLinkViewModel) {
             Button(
                 onClick = {
                     viewModel.addContact(name, phone)
-                    if (name.isNotBlank() && isCompleteGuardianPhone(phone) && contacts.size < 3) {
-                        name = ""
-                        phone = ""
-                    }
+                    name = ""
+                    phone = ""
                 },
-                enabled = name.isNotBlank() && isCompleteGuardianPhone(phone) && contacts.size < 3,
+                enabled = name.isNotBlank() && isCompleteGuardianPhone(phone),
                 modifier = Modifier.fillMaxWidth().height(56.dp)
             ) {
                 Icon(Icons.Default.Add, null)
@@ -870,17 +880,36 @@ internal fun ContactItem(contact: Contact, receipt: TestReceipt?, onReceipt: (St
         }
     }
 }
+private const val LOG_PAGE_SIZE = 50
+
 @Composable
-private fun LogsTab(viewModel: LifeLinkViewModel) {
-    val eventLogs by viewModel.eventLogs.collectAsState()
-    val reviews by viewModel.safetyReviews.collectAsState()
+internal fun LogsTab(viewModel: LifeLinkViewModel) {
+    var days by rememberSaveable { mutableIntStateOf(90) }
+    var logLimit by rememberSaveable(days) { mutableIntStateOf(LOG_PAGE_SIZE) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { nowMs = System.currentTimeMillis() }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    val sinceMs = nowMs - TimeUnit.DAYS.toMillis(days.toLong())
     val familyNotice by viewModel.familyNotice.collectAsState()
     val uriHandler = LocalUriHandler.current
     var showPrivacy by remember { mutableStateOf(false) }
-    var showFamilyReviews by remember { mutableStateOf(false) }
+    var showFamilyReviews by rememberSaveable { mutableStateOf(false) }
     var familyFilterName by rememberSaveable { mutableStateOf(FamilyReviewFilter.ALL.name) }
     val familyFilter = FamilyReviewFilter.valueOf(familyFilterName)
-    val filteredReviews = filterSafetyReviews(reviews, familyFilter)
+    val reviews = if (showFamilyReviews) key(days) {
+        remember(viewModel, sinceMs) { viewModel.familyHistory(sinceMs) }
+            .collectAsState(initial = emptyList()).value
+    } else emptyList()
+    val filteredReviews = remember(reviews, familyFilter) { filterSafetyReviews(reviews, familyFilter) }
+    val eventLogs = if (!showFamilyReviews) key(days) {
+        remember(viewModel, sinceMs, logLimit) { viewModel.eventHistory(sinceMs, logLimit + 1) }
+            .collectAsState(initial = emptyList()).value
+    } else emptyList()
     var pendingFollowUp by remember { mutableStateOf<Pair<SafetyReviewItem, FamilyFollowUpStatus>?>(null) }
 
     pendingFollowUp?.let { (incident, status) ->
@@ -936,13 +965,23 @@ private fun LogsTab(viewModel: LifeLinkViewModel) {
                 item { FilterChip(!showFamilyReviews, { showFamilyReviews = false }, label = { Text("동작 기록") }) }
                 item { FilterChip(showFamilyReviews, { showFamilyReviews = true }, label = { Text("가족 안부 확인 기록") }) }
             }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(listOf(7, 30, 90)) { period ->
+                    FilterChip(
+                        selected = days == period,
+                        onClick = { days = period },
+                        label = { Text("최근 ${period}일") },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                }
+            }
             if (familyNotice.isNotBlank()) Text(familyNotice, fontWeight = FontWeight.Bold)
         }
         if (showFamilyReviews) {
             item {
+                Text("최근 ${days}일 · ${filteredReviews.size}건 · 발생 시각 최신순")
                 Text("이 단말에 기록한 메모입니다. 원격 보호자의 응답이나 문자 수신·열람을 자동 확인한 결과가 아닙니다.")
                 Text("가족 확인과 시험 문자 수신 확인 기록은 90일 후 정리됩니다. 기록을 삭제해도 이미 접수한 문자와 진행 중인 재시도는 취소되지 않습니다.")
-                Text("최근 20건 · 사건 발생 시각 최신순")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(FamilyReviewFilter.entries) { filter ->
                         FilterChip(
@@ -953,14 +992,20 @@ private fun LogsTab(viewModel: LifeLinkViewModel) {
                         )
                     }
                 }
-                if (filteredReviews.isEmpty()) Text(if (reviews.isEmpty()) "아직 보호자 문자 발송을 시도한 사건이 없습니다." else "이 상태의 기록이 없습니다.")
+                if (filteredReviews.isEmpty()) Text(if (reviews.isEmpty()) "이 기간에는 보호자 문자 발송을 시도한 사건이 없습니다." else "이 상태의 기록이 없습니다.")
             }
             items(filteredReviews, key = { "review:${it.incidentId}" }) { review ->
                 FamilyReviewCard(review) { status -> pendingFollowUp = review to status }
             }
         } else {
-            if (eventLogs.isEmpty()) item { Text("아직 기록이 없습니다.") }
-            else items(eventLogs, key = { it.id }) { LogItem(it) }
+            if (eventLogs.isEmpty()) item { Text("이 기간에는 기록이 없습니다.") }
+            items(eventLogs.take(logLimit), key = { it.id }) { LogItem(it) }
+            if (eventLogs.size > logLimit) item {
+                OutlinedButton(
+                    onClick = { logLimit += LOG_PAGE_SIZE },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                ) { Text("이전 기록 더 보기") }
+            }
         }
     }
 }
@@ -1045,7 +1090,7 @@ internal fun StartupSetupDialog(onComplete: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("한 번 설정하면 휴대전화 활동을 백그라운드에서 확인합니다.")
-                Text("설정 시간 동안 활동이 없거나 매일 안부 확인 시간에 활동도 응답도 없으면 최대 3명의 보호자에게 SIM 문자를 보냅니다. 홈 화면 SOS로 직접 도움을 요청할 수도 있습니다.")
+                Text("설정한 시간 동안 활동이 없거나 매일 안부 확인의 응답 기한을 넘기면 최대 ${MAX_GUARDIANS}명의 보호자에게 SIM 문자를 보냅니다. 홈 화면 SOS로 직접 도움을 요청할 수도 있습니다.")
                 Text("문자·SIM 상태·활동 감지·알림 권한은 다음 화면에서 각각 설명하고 요청합니다. 위치 정보는 수집하지 않습니다.", fontSize = 16.sp)
                 Text("이 앱은 의료기기가 아니며 119나 전문 안전 서비스를 대신하지 않습니다.", fontSize = 16.sp)
             }
@@ -1068,7 +1113,7 @@ private fun PrivacyDialog(onDismiss: () -> Unit, onOpenPolicy: () -> Unit) {
                 "보호자 이름과 전화번호, 선택한 SIM, 설정, 매일 안부 응답, 최근 활동 시각, SOS·문자 결과와 수동 가족 확인 기록은 이 기기에만 저장됩니다. " +
                     "긴급 시 사용자 이름, 발송 사유, 마지막 감지 활동·예정 마감·점검 시각과 배터리 상태를 문자 유형에 따라 등록한 보호자에게 기기 SIM 문자로 전달합니다. 활동 감시를 확인할 수 없으면 기록 누락 가능성도 안내합니다. " +
                     "위치, Firebase, Twilio, 광고 SDK, 광고 ID, 결제 SDK 또는 외부 클라우드는 사용하지 않습니다. " +
-                    "현장 점검 요약은 미리보기와 별도 동의 후 사용자가 선택한 외부 앱으로만 수동 공유할 수 있습니다. 이름·전화번호·정확한 활동 이력·문자 본문은 제외하고 임시 점검 별칭은 선택한 경우에만 포함합니다. 외부 앱의 전송·보관은 해당 앱에서 관리합니다. " +
+                    "가족 안부 문구, 기기 상태와 현장 점검 요약은 미리보기와 별도 동의 후 선택한 외부 앱으로만 직접 공유합니다. 가족에게 기기 상태를 공유하면 점검 시각·배터리·절전·권한·SIM·알림·센서·서비스 상태가 포함됩니다. 이름·전화번호·정확한 활동 이력·문자 본문은 제외하고 임시 점검 별칭은 현장 점검에서 선택한 경우에만 포함합니다. 외부 앱의 전송·보관은 해당 앱에서 관리합니다. " +
                     "시험 문자 수신은 보호자에게 확인한 뒤 직접 기록합니다. 동작·가족 확인·시험 문자 수신 기록은 90일 후 정리되며 기록 삭제로 지울 수 있습니다. 보호자 삭제 시 해당 번호로 새 발송 요청을 중단합니다. " +
                     "앱 데이터는 기기 백업에서 제외되며 앱 삭제 시 제거됩니다. 발송 문자는 기기 문자 앱과 상대방 기기에 별도로 남을 수 있으며 회수할 수 없습니다.",
                 modifier = Modifier.verticalScroll(rememberScrollState())

@@ -53,7 +53,7 @@ class FieldVisitPermissionBoundaryTest {
     fun androidSevenCanReadOfflineDiagnosticsAndBuildASharesheetWithoutNewPermissions() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         assertNotNull(SafetyDiagnosticsReader.read(context))
-        val chooser = fieldVisitShareIntent("technical summary only")
+        val chooser = textShareIntent("technical summary only")
         assertEquals(android.content.Intent.ACTION_CHOOSER, chooser.action)
         @Suppress("DEPRECATION")
         val send = chooser.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)!!

@@ -31,8 +31,8 @@ android {
     // Keep the tested behavior contract; raising target API needs separate device validation.
     //noinspection OldTargetApi
     targetSdk = 36
-    versionCode = 51
-    versionName = "2.4.0"
+    versionCode = 52
+    versionName = "2.5.0"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 

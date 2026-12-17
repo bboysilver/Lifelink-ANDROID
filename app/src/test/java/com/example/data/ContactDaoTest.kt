@@ -37,13 +37,14 @@ class ContactDaoTest {
     }
 
     @Test
-    fun concurrentAdditionsCannotExceedThreeGuardians() = runBlocking {
+    fun concurrentAdditionsAcceptFiveGuardiansAndRejectTheSixth() = runBlocking {
         val dao = database.contactDao()
-        val results = (1..5).map { index -> async(Dispatchers.IO) {
+        val results = (1..6).map { index -> async(Dispatchers.IO) {
             dao.insertContactIfAllowed(Contact(name = "guardian$index", phoneNumber = "0101234567$index"))
         } }.awaitAll()
-        assertEquals(3, results.count { it == ContactInsertResult.ADDED })
-        assertEquals(3, dao.getContactCount())
+        assertEquals(5, results.count { it == ContactInsertResult.ADDED })
+        assertEquals(1, results.count { it == ContactInsertResult.LIMIT_REACHED })
+        assertEquals(5, dao.getContactCount())
     }
 
     @Test

@@ -12,7 +12,7 @@ class LifeLinkRepository(private val db: AppDatabase) {
     val allContacts: Flow<List<Contact>> = db.contactDao().getAllContacts()
     val allLogs: Flow<List<EventLog>> = db.eventLogDao().getAllEventLogs()
     val lastSmsSentAt: Flow<Long?> = db.eventLogDao().getLastSmsSentAt()
-    val recentSafetyReviews: Flow<List<SafetyReviewItem>> = db.safetyIncidentDao().getRecentReviews()
+    val recentSafetyReviews: Flow<List<SafetyReviewItem>> = db.safetyIncidentDao().getRecentReviews(limit = 20)
     val latestSmsRecord: Flow<RecentSmsRecord?> = db.safetyIncidentDao().getLatestSmsRecord()
 
     // Preferences / Settings Keys
@@ -33,6 +33,9 @@ class LifeLinkRepository(private val db: AppDatabase) {
     }
 
     // Contacts
+    internal suspend fun recipientsForNewIncident(): List<Contact> =
+        db.contactDao().getContactSnapshot().take(MAX_GUARDIANS)
+
     suspend fun insertContact(contact: Contact) = withContext(Dispatchers.IO) {
         val result = db.contactDao().insertContactIfAllowed(contact)
         if (result == ContactInsertResult.ADDED) {
@@ -66,6 +69,10 @@ class LifeLinkRepository(private val db: AppDatabase) {
     }
 
     // Logs
+    internal fun eventHistory(sinceMs: Long, limit: Int) = db.eventLogDao().getAllEventLogs(sinceMs, limit)
+
+    internal fun familyHistory(sinceMs: Long) = db.safetyIncidentDao().getRecentReviews(sinceMs)
+
     suspend fun insertLog(type: String, message: String, detail: String = "") = withContext(Dispatchers.IO) {
         db.eventLogDao().insertLog(EventLog(type = type, message = message, detail = detail))
     }

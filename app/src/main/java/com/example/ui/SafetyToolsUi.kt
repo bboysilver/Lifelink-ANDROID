@@ -158,6 +158,10 @@ internal fun SafetyDiagnosticsDialog(
                         else MaterialTheme.colorScheme.error
                 )
                 Text("이 점검은 기기 상태 확인이며 사용자의 안전을 보장하지 않습니다.")
+                DiagnosticLine("배터리 잔량", report.environment.batteryLabel)
+                if (report.environment.airplaneModeEnabled) {
+                    Text("비행기 모드가 켜져 있어 문자를 보내지 못할 수 있습니다.", color = MaterialTheme.colorScheme.error)
+                }
                 DiagnosticLine("시험 문자 수신 · 직접 확인", when {
                     contactCount == 0 -> "보호자 등록 필요"
                     smsState !is SmsSetupState.Ready -> "문자 회선 확인 필요"

@@ -38,6 +38,7 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.Contact
+import com.example.data.MAX_GUARDIANS
 import com.example.data.TestSmsVerification
 import com.example.data.TestSmsVerificationState
 import com.example.monitoring.SmsSetupIssue
@@ -216,6 +217,7 @@ internal fun SetupWizardDialog(
             ) {
                 when (page) {
                     OnboardingPage.GUIDE -> {
+                        FamilyMessageButton()
                         Text("Life Link의 긴급 알림은 기기의 활성 SIM으로 실제 SMS를 보냅니다.")
                         Text(smsSetupState.userMessage(), fontWeight = FontWeight.Bold)
                         if (smsSetupState is SmsSetupState.Blocked &&
@@ -245,7 +247,7 @@ internal fun SetupWizardDialog(
                     }
                     OnboardingPage.PROTECTOR -> {
                         Text("처음에는 문자를 받을 보호자 1명만 등록합니다.", fontWeight = FontWeight.Bold)
-                        Text("설정 완료 후 연락처 화면에서 보호자를 더 추가할 수 있습니다.")
+                        Text("설정 후 연락처 화면에서 최대 ${MAX_GUARDIANS}명까지 무료로 등록할 수 있습니다. 통신사 문자 요금은 별도입니다.")
                         if (onboardingContact == null) {
                             OutlinedTextField(
                                 value = contactName,

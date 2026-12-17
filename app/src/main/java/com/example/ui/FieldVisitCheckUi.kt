@@ -82,7 +82,7 @@ internal fun FieldVisitCheckScreen(
         FieldVisitSummaryPreview(
             summaryWithoutAlias = draft,
             temporaryAlias = temporaryAlias,
-            onShare = { openFieldVisitSharesheet(context, it) },
+            onShare = { openTextSharesheet(context, it) },
             onDismiss = { shareDraft = null }
         )
         return
@@ -209,13 +209,13 @@ internal fun FieldVisitSummaryPreview(
     FieldVisitPage("점검 요약 미리보기", onDismiss) {
         Text("아래 내용만 공유합니다. 이름·전화번호·정확한 활동 시각·SMS 본문은 포함하지 않습니다.")
         Text("기존 사용자 이름 대신 개인정보 없는 임시 점검 별칭만 선택할 수 있습니다.")
-        FieldVisitConsentRow("임시 점검 별칭 포함 ($temporaryAlias)", includeAlias, "field_alias") {
+        ShareConsentRow("임시 점검 별칭 포함 ($temporaryAlias)", includeAlias, "field_alias") {
             includeAlias = it
             consented = false
         }
         Text(text, modifier = Modifier.testTag("field_share_text"))
         Text("다음 공유창에서 받는 앱과 수신자를 직접 선택하세요. 선택한 외부 앱은 인터넷을 사용할 수 있으며, 전송 후에는 해당 앱에서 관리합니다. 앱은 수신·열람·조치 여부를 알 수 없습니다.")
-        FieldVisitConsentRow("공유 내용과 외부 앱 이용을 확인했고 직접 공유합니다", consented, "field_share_consent") { consented = it }
+        ShareConsentRow("공유 내용과 외부 앱 이용을 확인했고 직접 공유합니다", consented, "field_share_consent") { consented = it }
         Button(
             onClick = {
                 if (onShare(text)) onDismiss() else launchFailed = true
@@ -228,7 +228,7 @@ internal fun FieldVisitSummaryPreview(
 }
 
 @Composable
-private fun FieldVisitConsentRow(label: String, checked: Boolean, tag: String, onChecked: (Boolean) -> Unit) {
+internal fun ShareConsentRow(label: String, checked: Boolean, tag: String, onChecked: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(tag)
             .toggleable(value = checked, role = Role.Checkbox, onValueChange = onChecked),
@@ -261,15 +261,17 @@ private fun FieldVisitAction(text: String, tag: String, onClick: () -> Unit) {
     OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(tag)) { Text(text) }
 }
 
-internal fun fieldVisitShareIntent(text: String): Intent = Intent.createChooser(
+internal fun textShareIntent(text: String): Intent = Intent.createChooser(
     Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text),
-    "점검 요약 공유 대상 선택"
+    "공유할 앱과 상대 선택"
 )
 
-private fun openFieldVisitSharesheet(context: Context, text: String): Boolean = try {
-    context.startActivity(fieldVisitShareIntent(text))
+internal fun openTextSharesheet(context: Context, text: String): Boolean = try {
+    context.startActivity(textShareIntent(text))
     true
 } catch (_: ActivityNotFoundException) {
+    false
+} catch (_: SecurityException) {
     false
 }
 

@@ -8,7 +8,6 @@ import com.example.data.LifeLinkRepository
 import com.example.data.MonitoringStore
 import com.example.data.SafetyIncidentRepository
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.first
 
 internal data class SafetySmsBatch(
     val statuses: List<SmsDispatchStatus>,
@@ -43,7 +42,7 @@ internal class SafetyMessageDispatcher(
 
         val incidentId = "${type.wireName}:$occurredAtMs"
         val snapshot = incidents.get(incidentId) ?: run {
-            val contacts = repository.allContacts.first().take(3)
+            val contacts = repository.recipientsForNewIncident()
             if (contacts.isEmpty()) {
                 reportBlocked(
                     "등록된 긴급 연락처가 없어 문자를 보낼 수 없습니다.",

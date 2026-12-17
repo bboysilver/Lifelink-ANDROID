@@ -3,6 +3,8 @@ package com.example.data
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 
+const val MAX_GUARDIANS = 5
+
 enum class ContactInsertResult { ADDED, DUPLICATE, LIMIT_REACHED }
 
 @Dao
@@ -10,7 +12,7 @@ interface ContactDao {
     @Query("SELECT * FROM contacts WHERE id = :id")
     suspend fun getContact(id: Int): Contact?
 
-    @Query("SELECT * FROM contacts ORDER BY createdAt ASC")
+    @Query("SELECT * FROM contacts ORDER BY createdAt, id")
     fun getAllContacts(): Flow<List<Contact>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -25,7 +27,7 @@ interface ContactDao {
     @Query("SELECT COUNT(*) FROM contacts")
     suspend fun getContactCount(): Int
 
-    @Query("SELECT * FROM contacts")
+    @Query("SELECT * FROM contacts ORDER BY createdAt, id")
     suspend fun getContactSnapshot(): List<Contact>
 
     @Transaction
@@ -34,7 +36,7 @@ interface ContactDao {
         if (existing.any { it.phoneNumber.filter(Char::isDigit) == contact.phoneNumber.filter(Char::isDigit) }) {
             return ContactInsertResult.DUPLICATE
         }
-        if (existing.size >= 3) return ContactInsertResult.LIMIT_REACHED
+        if (existing.size >= MAX_GUARDIANS) return ContactInsertResult.LIMIT_REACHED
         insertContact(contact)
         return ContactInsertResult.ADDED
     }
@@ -51,8 +53,8 @@ interface ContactDao {
 
 @Dao
 interface EventLogDao {
-    @Query("SELECT * FROM event_logs ORDER BY timestamp DESC LIMIT 100")
-    fun getAllEventLogs(): Flow<List<EventLog>>
+    @Query("SELECT * FROM event_logs WHERE timestamp > :sinceMs ORDER BY timestamp DESC, id DESC LIMIT :limit")
+    fun getAllEventLogs(sinceMs: Long = 0, limit: Int = -1): Flow<List<EventLog>>
 
     @Query("SELECT MAX(timestamp) FROM event_logs WHERE type = 'SMS_SENT'")
     fun getLastSmsSentAt(): Flow<Long?>
@@ -89,12 +91,12 @@ interface SafetyIncidentDao {
             f.status AS followUpStatus, f.updatedAtMs AS followUpUpdatedAtMs
         FROM safety_incidents i
         LEFT JOIN safety_followups f ON f.incidentId = i.id
-        WHERE EXISTS (SELECT 1 FROM safety_recipients r
+        WHERE i.occurredAtMs > :sinceMs AND EXISTS (SELECT 1 FROM safety_recipients r
             WHERE r.incidentId = i.id AND r.attemptCount > 0)
-        ORDER BY i.createdAtMs DESC, i.id DESC LIMIT 20
+        ORDER BY i.occurredAtMs DESC, i.id DESC LIMIT :limit
         """
     )
-    fun getRecentReviews(): Flow<List<SafetyReviewItem>>
+    fun getRecentReviews(sinceMs: Long = 0, limit: Int = -1): Flow<List<SafetyReviewItem>>
 
     @Query(
         """

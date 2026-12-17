@@ -14,11 +14,11 @@ import com.example.data.AppDatabase
 import com.example.data.Contact
 import com.example.data.ContactInsertResult
 import com.example.data.DailyCheckInPhase
-import com.example.data.EventLog
 import com.example.data.FamilyFollowUpStatus
 import com.example.data.FollowUpSaveResult
 import com.example.data.SafetyReviewItem
 import com.example.data.LifeLinkRepository
+import com.example.data.MAX_GUARDIANS
 import com.example.data.MonitoringRuntimeState
 import com.example.data.MonitoringStore
 import com.example.data.TestSmsVerification
@@ -68,11 +68,9 @@ class LifeLinkViewModel(application: Application) : AndroidViewModel(application
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = emptyList()
     )
-    val eventLogs: StateFlow<List<EventLog>> = repository.allLogs.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = emptyList()
-    )
+    internal fun eventHistory(sinceMs: Long, limit: Int) = repository.eventHistory(sinceMs, limit)
+    internal fun familyHistory(sinceMs: Long) = repository.familyHistory(sinceMs)
+
     val lastSmsSentAt: StateFlow<Long?> = repository.lastSmsSentAt.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -487,12 +485,12 @@ class LifeLinkViewModel(application: Application) : AndroidViewModel(application
         when {
             name.isBlank() -> logValidationError("보호자 이름을 입력해 주세요.")
             !isCompleteGuardianPhone(normalizedPhone) -> logValidationError("보호자 휴대전화 번호와 국가번호를 확인해 주세요.")
-            contacts.value.size >= 3 -> logValidationError("긴급 연락처는 최대 3명까지 등록할 수 있습니다.")
+            contacts.value.size >= MAX_GUARDIANS -> logValidationError("긴급 연락처는 최대 ${MAX_GUARDIANS}명까지 등록할 수 있습니다.")
             else -> viewModelScope.launch {
                 when (repository.insertContact(Contact(name = name.trim(), phoneNumber = normalizedPhone))) {
                     ContactInsertResult.ADDED -> Unit
                     ContactInsertResult.DUPLICATE -> logValidationError("이미 등록된 전화번호입니다. 같은 보호자는 한 번만 등록해 주세요.")
-                    ContactInsertResult.LIMIT_REACHED -> logValidationError("긴급 연락처는 최대 3명까지 등록할 수 있습니다.")
+                    ContactInsertResult.LIMIT_REACHED -> logValidationError("긴급 연락처는 최대 ${MAX_GUARDIANS}명까지 등록할 수 있습니다.")
                 }
             }
         }

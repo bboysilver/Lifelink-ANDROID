@@ -15,6 +15,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.data.AppDatabase
 import com.example.data.Contact
+import com.example.data.DailyCheckInCalculator
 import com.example.data.LifeLinkRepository
 import com.example.data.MonitoringStore
 import com.example.data.SafetyIncidentRepository
@@ -63,6 +64,28 @@ class SosServiceTest {
 
     @After
     fun tearDown() { db.close() }
+
+    @Test
+    fun allFiveGuardiansAreQueuedOnceForSosAndMissedDailyCheckIn() = runBlocking {
+        for (id in 2..5) {
+            db.contactDao().insertContact(Contact(id, "guardian$id", "0100000000$id"))
+        }
+        val event = store.beginSos(System.currentTimeMillis())
+        task.run(event)
+        task.run(event)
+        val due = store.configureDailyCheckIn(18, event)
+        store.markDailyCheckInPrompted(due, due, 0L)
+        val window = DailyCheckInCalculator.RESPONSE_WINDOW_MS
+        DailyCheckInTask(context, store, LifeLinkRepository(db), incidents)
+            .run(due + window, elapsedRealtimeMs = window)
+        val dispatch = SmsDispatchStore(context)
+        for (incident in listOf("sos:$event", "daily:$due")) {
+            assertEquals((1..5).toList(), incidents.get(incident)!!.recipients.map { it.contactId })
+            for (id in 1..5) {
+                assertEquals(1, dispatch.status("$incident:$id").attempt)
+            }
+        }
+    }
 
     @Test
     fun shortSosServiceDoesNotRequireHealthActivityPermission() {

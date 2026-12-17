@@ -160,7 +160,7 @@ class FieldVisitCheckUiTest {
     }
 
     @Test fun chooserContainsOnlyPlainTextWithoutRecipientsTrackingOrAttachments() {
-        val chooser = fieldVisitShareIntent("sanitized summary")
+        val chooser = textShareIntent("sanitized summary")
         assertEquals(Intent.ACTION_CHOOSER, chooser.action)
         val send = chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)!!
         assertEquals(Intent.ACTION_SEND, send.action)
